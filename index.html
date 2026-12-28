@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LadderLab Logix Trainer</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" type="image/png" href="favicon.png">
+<meta name="viewport" content="width=1280">
+</head>
+<body>
+<div id="app">
+  <div class="caption">
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="1" width="14" height="14" fill="#FFFFFF" stroke="#003C74"></rect><path d="M4 3v10M12 3v10M4 8h2M10 8h2M7 6v4M9 6v4" stroke="#C00000" stroke-width="1.5"></path></svg>
+    <b id="capTitle">LadderLab Logix Trainer</b>
+    <span class="cap-r" id="capRight"></span>
+  </div>
+  <div class="menubar" id="menubar"></div>
+
+  <div class="toolbar">
+    <div class="status-box" id="statusBox" title="Click to switch between Program and Run mode">
+      <div class="st1"><span id="stMode" style="font-weight:bold">Rem Prog</span><span>No Forces</span><span id="stEdits">No Edits</span></div>
+      <div class="st2">
+        <span><span class="led" id="ledRun"></span>Run</span><span><span class="led g" id="ledOk"></span>OK</span>
+        <span><span class="led" id="ledIO"></span>I/O</span><span><span class="led" id="ledFault"></span>Fault</span>
+      </div>
+    </div>
+    <div class="tb-col">
+      <div class="tb-row">
+        <button type="button" class="b" id="btnNew" title="Reset this exercise to its starting program">New</button>
+        <button type="button" class="b" id="btnSave" title="Save progress (Ctrl+S)">Save</button>
+        <button type="button" class="b" id="btnUndo" title="Undo (Ctrl+Z)">Undo</button>
+        <button type="button" class="b" id="btnRedo" title="Redo (Ctrl+Y)">Redo</button>
+        <span class="tb-sep"></span>
+        <button type="button" class="b" id="btnVerify" title="Verify all routines">Verify Routine</button>
+        <button type="button" class="b go" id="btnOnline" title="Download and run the program in the simulated controller (F5)">Go Online</button>
+        <button type="button" class="b" id="btnDownload" title="Re-download: restart the controller with initial tag values">Download</button>
+        <button type="button" class="b pri" id="btnSubmit" title="Run the automatic tests for this exercise (F8)">Submit to Grader</button>
+      </div>
+      <div class="tb-row">
+        <span>Path:</span><span class="path">SimulatedChassis\Backplane\0</span>
+        <span style="margin-left:8px">Scan:</span><span class="path" style="min-width:60px">10 ms</span>
+      </div>
+    </div>
+    <div class="palette">
+      <div class="tabs" id="palTabs"></div>
+      <div class="pal-body" id="palBody"></div>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="col-l">
+      <section class="panel" aria-label="Controller Organizer">
+        <div class="ph">Controller Organizer</div>
+        <div class="pb tree" id="orgTree"></div>
+      </section>
+      <section class="panel" aria-label="Exercises" style="flex:1">
+        <div class="ph">Exercises <span class="r" id="exCount"></span></div>
+        <div class="pb tree" id="exTree"></div>
+      </section>
+    </div>
+
+    <div class="col-c">
+      <div class="editor">
+        <div class="rtabs tabs" id="rtabs"></div>
+        <div class="ladder-wrap" id="ladderWrap" tabindex="0"></div>
+      </div>
+      <div class="splitter" id="splitter" title="Drag to resize"></div>
+      <div class="bottom" id="bottomPane">
+        <div class="tpane" style="flex:2">
+          <div class="tabs" id="bTabsL"></div>
+          <div class="tb" id="bBodyL"></div>
+        </div>
+        <div class="tpane" style="flex:1">
+          <div class="tabs" id="bTabsR"></div>
+          <div class="tb" id="bBodyR"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-r">
+      <section class="panel" aria-label="Exercise Brief" style="flex:1">
+        <div class="ph">Exercise Brief <span class="r" id="briefId"></span></div>
+        <div class="pb" id="brief"></div>
+      </section>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <div id="sbMsg">Ready</div>
+    <div id="sbRung">Rung 0</div>
+    <div id="sbMode">Offline</div>
+    <div id="sbProg">0 / 300 passed</div>
+  </div>
+</div>
+<datalist id="tagList"></datalist>
+<script src="engine.js"></script>
+<script src="ex_core.js"></script>
+<script src="ex_l1_4.js"></script>
+<script src="ex_l5_8.js"></script>
+<script src="ex_l9_10.js"></script>
+<script src="ex_l11.js"></script>
+<script src="ex_l12.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
