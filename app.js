@@ -1139,6 +1139,7 @@
     const bl = $('bBodyL');
     bl.innerHTML = '';
     plantView = null; modLeds = []; trendCv = null; machDevs = [];
+    if (bTabL !== 'machine' || isLad()) machineBig = false;
     if (bTabL === 'io') bl.append(renderIO());
     else if (bTabL === 'machine') bl.append(renderMachine());
     else if (bTabL === 'modules') bl.append(renderModules());
@@ -1456,7 +1457,9 @@
   // ---------- Trainer modes: Virtual Machines / Troubleshooting / HMI ----------
   // =====================================================================
   let machDevs = [];
+  let machineBig = false;
   function makeEnv() {
+    if (env && env.plant && env.plant._v3) { env.plant._v3.dispose(); env.plant._v3 = null; }
     const e = ENV.make(ex, defs, {});
     e.forces = forces; e.forcesOn = forcesOn;
     return e;
@@ -1544,22 +1547,56 @@
   function renderMachine() {
     if (!env || !env.plant) return h('div', { class: 'msg' }, 'This exercise has no machine.');
     const pl = env.plant;
-    plantView = pl.T.view(pl.c, pl.labels);
-    plantView.update(pl.st, env.io);
+    const P3 = window.LLPlants3D;
+    const can3d = !!(P3 && P3.hasPlant(pl) && P3.supported());
+    const want3d = can3d && S.view3d !== false;
+    let viewEl;
+    if (want3d && !window.THREE) {
+      viewEl = h('div', { class: 'plant3d loading' }, 'Loading 3D view...');
+      P3.load((ok) => { if (!ok) { S.view3d = false; flash('3D view could not be loaded - showing 2D.'); } if (bTabL === 'machine') renderBottom(); });
+    } else if (want3d) {
+      if (!pl._v3) { pl._v3 = P3.view(pl); pl._v3.setLabels(S.view3dLabels !== false); }
+      plantView = pl._v3;
+      plantView.update(pl.st, env.io);
+      plantView.activate();
+      viewEl = plantView.el;
+    } else {
+      plantView = pl.T.view(pl.c, pl.labels);
+      plantView.update(pl.st, env.io);
+      viewEl = plantView.el;
+    }
     const acts = h('div', { class: 'macts' });
+    const tools = h('span', { class: 'mtools' });
+    if (can3d) {
+      const t3 = h('button', { type: 'button', class: 'b', title: 'Switch between the 3D and the 2D machine view' }, want3d ? '2D view' : '3D view');
+      t3.addEventListener('click', () => { S.view3d = !want3d; saveSoon(); renderBottom(); });
+      tools.append(t3);
+      if (want3d && window.THREE) {
+        const rv = h('button', { type: 'button', class: 'b', title: 'Reset the camera (or double-click the view)' }, 'Reset view');
+        rv.addEventListener('click', () => plantView.resetView());
+        const lb = h('input', { type: 'checkbox' });
+        lb.checked = S.view3dLabels !== false;
+        lb.addEventListener('change', () => { S.view3dLabels = lb.checked; plantView.setLabels(lb.checked); saveSoon(); });
+        tools.append(rv, h('label', { class: 'mchk' }, lb, 'Labels'));
+      }
+    }
+    const big = h('button', { type: 'button', class: 'b', title: machineBig ? 'Back to the bottom pane (Esc)' : 'Show the machine in a large window' }, machineBig ? 'Restore' : 'Enlarge');
+    big.addEventListener('click', () => { machineBig = !machineBig; renderBottom(); });
+    tools.append(big);
     pl.T.actions.filter((a) => !a.show || a.show(pl.c)).forEach((a) => {
       const b = h('button', { type: 'button', class: 'b', disabled: running ? null : true }, a.label);
       b.addEventListener('click', () => { if (env && running) { env.act(a.id); updateLiveBottom(); } });
       acts.append(b);
     });
     if (!running) acts.append(h('span', { style: 'color:#666' }, 'Go Online (F5) to start the machine.'));
+    acts.append(tools);
     const mapped = new Set(Object.values(pl.map));
     outDevs = [];
     const dv = h('div', { class: 'devs' });
     defs.filter((d) => d.io === 'in' && !env.isPlantIn(d.name)).forEach((d) => dv.append(inputDev(d)));
     defs.filter((d) => d.io === 'out' && !mapped.has(d.name)).forEach((d) => dv.append(outputDev(d)));
     if (!dv.childNodes.length) dv.append(h('span', { style: 'color:#777' }, '(no panel devices)'));
-    return h('div', { class: 'machine' }, h('div', { class: 'mview' }, plantView.el, acts), h('fieldset', { class: 'iogrp opanel' }, h('legend', null, 'Operator Panel'), dv));
+    return h('div', { class: 'machine' + (machineBig ? ' big' : '') }, h('div', { class: 'mview' }, viewEl, acts), h('fieldset', { class: 'iogrp opanel' }, h('legend', null, 'Operator Panel'), dv));
   }
 
   // ---------- I/O modules + forces ----------
@@ -2006,7 +2043,7 @@
       { label: 'Instruction Help', sc: 'F1', act: () => showHelp() },
       { label: 'Keyboard Shortcuts', act: showKeys },
       '-',
-      { label: 'About LadderLab', act: () => msgBox('About LadderLab', 'LadderLab Logix Trainer\n' + MODES.map(([k, l]) => l + ': ' + REG[k].list.length + ' exercises in ' + REG[k].levels.length + ' levels').join('\n') + '\nA Logix-style editor, a simulated controller, virtual machines and an HMI designer.\nNot affiliated with Rockwell Automation. Studio 5000 and Logix are trademarks of their owners.') },
+      { label: 'About LadderLab', act: () => msgBox('About LadderLab', 'LadderLab Logix Trainer\n' + MODES.map(([k, l]) => l + ': ' + REG[k].list.length + ' exercises in ' + REG[k].levels.length + ' levels').join('\n') + '\nA Logix-style editor, a simulated controller, virtual machines and an HMI designer.\n3D machine views use three.js (MIT licence, three.js authors).\nNot affiliated with Rockwell Automation. Studio 5000 and Logix are trademarks of their owners.') },
     ]],
   ];
   function renderMenubar() {
@@ -2212,6 +2249,7 @@
     if (ev.ctrlKey && (k === 'f' || k === 'F')) { ev.preventDefault(); searchResult = null; bTabR = 'search'; renderBottom(); return; }
     if (ev.ctrlKey && k === 'ArrowRight') { ev.preventDefault(); gotoIdx(EXR.list.indexOf(ex) + 1); return; }
     if (ev.ctrlKey && k === 'ArrowLeft') { ev.preventDefault(); gotoIdx(EXR.list.indexOf(ex) - 1); return; }
+    if (k === 'Escape' && machineBig) { machineBig = false; renderBottom(); return; }
     if (centerTab === 'hmi') {
       if ((k === 'Delete' || k === 'Backspace') && hmiSel && !running) { ev.preventDefault(); hmiDelete(hmiSel); }
       if (k === 'Enter' && hmiSel && !running) { ev.preventDefault(); hmiProps(hmiSel); }
