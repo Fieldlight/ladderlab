@@ -2,7 +2,7 @@
 
 A Logix-style ladder logic editor and simulator with four trainer modes (switch them with the Mode menu):
 - Ladder Logic: 300 graded exercises in 12 levels
-- Virtual Machines: 37 exercises on animated machines (conveyor, tank, cylinders, door, traffic lights, oven, elevator); the conveyor also has a 3D view
+- Virtual Machines: 37 exercises on animated machines (conveyor, tank, cylinders, door, traffic lights, oven, elevator), each with a 3D view you can rotate and zoom
 - Troubleshooting: 28 fault-finding exercises with I/O module LEDs, forces and trends
 - HMI Programming: 20 exercises building PanelView-style operator screens
 It is a static website: plain HTML, CSS and JavaScript, with no server code and no build step.
