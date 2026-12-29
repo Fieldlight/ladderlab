@@ -78,6 +78,7 @@
   let dragging = null;
   let saveTimer = 0;
   let editingOp = null;
+  let outDevs = [];
 
   // ---------- Persistence ----------
   const API = 'api/state';
@@ -160,8 +161,47 @@
     saveSoon();
   }
 
+  // Physical I/O points of the simulated chassis (what an alias tag can point at)
+  const IO_POINTS = [].concat(
+    Array.from({ length: 16 }, (_, i) => ({ a: 'Local:1:I.Data.' + i, type: 'BOOL', mod: '[1] DI' })),
+    Array.from({ length: 16 }, (_, i) => ({ a: 'Local:2:O.Data.' + i, type: 'BOOL', mod: '[2] DO' })),
+    Array.from({ length: 8 }, (_, i) => ({ a: 'Local:3:I.Ch' + i + 'Data', type: 'DINT', mod: '[3] AI' })),
+    Array.from({ length: 8 }, (_, i) => ({ a: 'Local:4:O.Ch' + i + 'Data', type: 'REAL', mod: '[4] AO' })));
+  const isPhys = (a) => /^Local:/.test(a || '');
+  let reqDefs = [], reqByName = {};
+  function manual() { return !!S.manualTags; }
+  // Does a user-created tag match the exercise's required tag? Returns '' when it does, else the problem.
+  function tagProblem(req, ut) {
+    if (!ut) return 'not created yet';
+    if (ut.type !== req.type) return 'Data Type should be ' + req.type + ' (it is ' + ut.type + ')';
+    if (isPhys(req.alias) && (ut.alias || '') !== req.alias) return ut.alias ? 'should be an alias for ' + req.alias + ' (it points at ' + ut.alias + ')' : 'should be an alias for ' + req.alias;
+    if (!isPhys(req.alias) && ut.alias) return 'should be a base tag (no alias)';
+    return '';
+  }
+  function tagIssues() {
+    if (!manual()) return [];
+    const out = [];
+    for (const rq of reqDefs) {
+      const ut = prog.userTags.find((t) => t.name === rq.name);
+      const pr = tagProblem(rq, ut);
+      if (pr) out.push({ routine: 'Controller Tags', msg: "Tag '" + rq.name + "' " + pr + '.' });
+    }
+    return out;
+  }
   function rebuildDefs() {
-    defs = LL.buildTagDefs(ex, prog.userTags);
+    reqDefs = LL.buildTagDefs(ex, []);
+    reqByName = {};
+    reqDefs.forEach((d) => { reqByName[d.name] = d; });
+    if (manual()) {
+      defs = prog.userTags.map((t) => {
+        const rq = reqByName[t.name];
+        if (rq && !tagProblem(rq, t)) return Object.assign({}, rq, { desc: t.desc || rq.desc, user: true, mapped: true });
+        return { name: t.name, type: t.type, desc: t.desc || '', alias: t.alias || '', init: 0, io: 'int', kind: 'user', user: true };
+      });
+    } else {
+      defs = LL.buildTagDefs(ex, prog.userTags);
+      defs.forEach((d) => { if (d.kind === 'user') d.user = true; });
+    }
     defByName = {};
     defs.forEach((d) => { defByName[d.name] = d; });
     const dl = $('tagList');
@@ -695,6 +735,11 @@
   function elemMenu(ev, e) {
     const items = [];
     if (e.t === 'i') {
+      I[e.op].ot.forEach((ot, k) => {
+        if (['lit', 'routine', 'expr'].includes(ot)) return;
+        const base = String(e.args[k] || '').split('.')[0];
+        if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(base) && !defByName[base] && !running) items.push({ label: "New Tag '" + base + "'...", act: () => newTagDialog({ name: base, type: opType(ot) }) });
+      });
       items.push({ label: 'Edit Operand', sc: 'Enter', act: () => startOpEdit(e, 0), dis: running || !I[e.op].ops.length });
       items.push({ label: 'Instruction Help', sc: 'F1', act: () => showHelp(e.op) });
       items.push('-');
@@ -762,8 +807,8 @@
     const box = h('div', { style: 'padding:6px' });
     const bar = h('div', { style: 'display:flex;gap:6px;align-items:center;margin-bottom:6px' },
       h('b', null, 'Controller Tags - TRAINER_CTRL (controller)'),
-      h('button', { type: 'button', class: 'b', onclick: newTagDialog, disabled: running ? true : null }, 'New Tag...'),
-      h('span', { style: 'color:#666' }, running ? 'Values are live. Click a BOOL value to toggle it.' : 'Exercise tags are fixed. Tags you add can be deleted.'));
+      h('button', { type: 'button', class: 'b', onclick: () => newTagDialog(), disabled: running ? true : null }, 'New Tag...'),
+      h('span', { style: 'color:#666' }, running ? 'Values are live. Click a BOOL value to toggle it.' : manual() ? 'Create the tags listed in the Exercise Brief. Double-click a tag to edit it.' : 'Exercise tags are fixed. Tags you add can be edited or deleted.'));
     box.append(bar);
     const tbl = h('table', { class: 'tt' }, h('thead', null, h('tr', null, ['Name', 'Value', 'Data Type', 'Alias For', 'Description', ''].map((x) => h('th', null, x)))));
     const tb = h('tbody');
@@ -775,28 +820,63 @@
         else if (t) { vtd.textContent = fmt(t.val, d.type); if (d.type === 'BOOL') { vtd.style.cursor = 'pointer'; vtd.addEventListener('click', () => { sim.set(d.name, t.val ? 0 : 1); renderLadder(); }); } }
       }
       d._vtd = vtd;
-      const del = d.kind === 'user' && !running ? h('span', { class: 'x', title: 'Delete tag' }, '\u2716') : '';
-      if (del) del.addEventListener('click', () => mutate(() => { prog.userTags = prog.userTags.filter((t) => t.name !== d.name); }));
-      tb.append(h('tr', null, h('td', { class: 'mono' }, d.name), vtd, h('td', null, d.type), h('td', { class: 'mono' }, d.alias), h('td', null, d.desc), h('td', null, del)));
+      const del = d.user && !running ? h('span', { class: 'x', title: 'Delete tag' }, '\u2716') : '';
+      if (del) del.addEventListener('click', () => { mutate(() => { prog.userTags = prog.userTags.filter((t) => t.name !== d.name); }); renderBrief(); });
+      const ut = prog.userTags.find((t) => t.name === d.name);
+      const shownAlias = ut ? (ut.alias || '') : (isPhys(d.alias) ? d.alias : '');
+      const tr = h('tr', { class: d.user && !running ? 'clk' : '', title: d.user && !running ? 'Double-click to edit' : '' }, h('td', { class: 'mono' }, d.name), vtd, h('td', null, d.type), h('td', { class: 'mono' }, shownAlias), h('td', null, d.desc), h('td', null, del));
+      if (ut) tr.addEventListener('dblclick', () => newTagDialog(null, ut));
+      tb.append(tr);
     });
     tbl.append(tb);
     box.append(tbl);
     return box;
   }
-  function newTagDialog() {
+  // New Tag / Edit Tag dialog (Studio 5000 style: Base or Alias tag)
+  function newTagDialog(preset, editTag) {
     if (running) return;
-    const nm = h('input', { type: 'text', style: 'width:220px', spellcheck: 'false' });
+    preset = preset || {};
+    const src = editTag || preset;
+    const nm = h('input', { type: 'text', style: 'width:220px', spellcheck: 'false', value: src.name || '', disabled: editTag ? true : null });
+    const kind = h('select', null, h('option', { value: 'base' }, 'Base'), h('option', { value: 'alias' }, 'Alias'));
+    const al = h('select', { style: 'width:220px' }, h('option', { value: '' }, '(choose an I/O point)'),
+      ['[1] DI', '[2] DO', '[3] AI', '[4] AO'].map((m) => h('optgroup', { label: m + ' - ' + { '[1] DI': '1756-IB16 digital in', '[2] DO': '1756-OB16 digital out', '[3] AI': '1756-IF8 analog in', '[4] AO': '1756-OF8 analog out' }[m] },
+        IO_POINTS.filter((pt) => pt.mod === m).map((pt) => {
+          const used = prog.userTags.find((t) => t.alias === pt.a && (!editTag || t.name !== editTag.name));
+          return h('option', { value: pt.a }, pt.a + (used ? '  (used by ' + used.name + ')' : ''));
+        }))));
     const ty = h('select', null, LL.TYPES.map((t) => h('option', { value: t }, t)));
-    const ds = h('input', { type: 'text', style: 'width:300px' });
+    const ds = h('input', { type: 'text', style: 'width:300px', value: src.desc || '' });
     const err = h('div', { class: 'err' });
-    dialog({ title: 'New Tag', body: h('div', null, h('label', null, 'Name:'), nm, h('label', null, 'Data Type:'), ty, h('label', null, 'Description:'), ds, err), focus: nm,
-      buttons: [{ label: 'Create', pri: true, act: () => {
+    const alRow = h('div', null, h('label', null, 'Alias For:'), al);
+    kind.value = src.alias ? 'alias' : 'base';
+    al.value = src.alias || '';
+    ty.value = src.type || 'BOOL';
+    const sync = () => {
+      alRow.style.display = kind.value === 'alias' ? '' : 'none';
+      const pt = IO_POINTS.find((x) => x.a === al.value);
+      if (kind.value === 'alias' && pt) { ty.value = pt.type; ty.disabled = true; } else ty.disabled = kind.value === 'alias';
+    };
+    kind.addEventListener('change', sync); al.addEventListener('change', sync); sync();
+    dialog({ title: editTag ? 'Tag Properties - ' + editTag.name : 'New Tag', body: h('div', { style: 'width:340px' },
+      h('label', null, 'Name:'), nm, h('label', null, 'Type:'), kind, alRow, h('label', null, 'Data Type:'), ty, h('label', null, 'Description:'), ds,
+      h('div', { style: 'color:#666;margin-top:6px' }, 'Scope: TRAINER_CTRL (controller). An Alias tag gives a physical I/O point a meaningful name.'), err), focus: editTag ? ds : nm,
+      buttons: [{ label: editTag ? 'OK' : 'Create', pri: true, act: () => {
         const n = nm.value.trim();
         if (!/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(n)) { err.textContent = 'Names start with a letter or _ and contain only letters, digits and _.'; return false; }
-        if (defByName[n] || prog.routines[n]) { err.textContent = "'" + n + "' already exists."; return false; }
-        mutate(() => { prog.userTags.push({ name: n, type: ty.value, desc: ds.value.trim() }); });
+        if (!editTag && (defByName[n] || prog.routines[n] || prog.userTags.find((t) => t.name === n))) { err.textContent = "'" + n + "' already exists."; return false; }
+        const isAl = kind.value === 'alias';
+        if (isAl && !al.value) { err.textContent = 'Choose the I/O point this alias points at.'; return false; }
+        const t = { name: n, type: isAl ? IO_POINTS.find((x) => x.a === al.value).type : ty.value, desc: ds.value.trim() };
+        if (isAl) t.alias = al.value;
+        mutate(() => {
+          if (editTag) { const i = prog.userTags.findIndex((x) => x.name === editTag.name); if (i >= 0) prog.userTags[i] = t; }
+          else prog.userTags.push(t);
+        });
+        renderBrief();
       } }, { label: 'Cancel' }] });
   }
+  function opType(ot) { return { bit: 'BOOL', wbit: 'BOOL', timer: 'TIMER', counter: 'COUNTER', tc: 'TIMER' }[ot] || 'DINT'; }
   function addRoutineDialog() {
     if (running) return;
     const nm = h('input', { type: 'text', style: 'width:220px', spellcheck: 'false' });
@@ -911,13 +991,25 @@
     box.append(h('fieldset', { class: 'gb' }, h('legend', null, 'Scenario'), h('p', null, ex.brief)));
     if (ex.concept) box.append(h('div', { class: 'concept' }, h('b', null, 'Concept: '), ex.concept));
     // tags table
-    const tbl = h('table', { class: 'tt iotbl' }, h('thead', null, h('tr', null, h('th', null, 'Name'), h('th', null, 'Data Type'), h('th', null, 'Alias For'))));
+    const man = manual();
+    const tbl = h('table', { class: 'tt iotbl' }, h('thead', null, h('tr', null, man ? h('th', null, '') : null, h('th', null, 'Name'), h('th', null, 'Data Type'), h('th', null, 'Alias For'))));
     const tb = h('tbody');
-    defs.filter((d) => d.kind !== 'user').forEach((d) => {
-      tb.append(h('tr', { title: d.desc }, h('td', null, d.name, d.desc ? h('div', { class: 'dsc' }, d.desc) : null), h('td', null, d.type), h('td', { class: 'mono' }, d.alias || '')));
+    let made = 0;
+    reqDefs.forEach((d) => {
+      const pr = man ? tagProblem(d, prog.userTags.find((t) => t.name === d.name)) : '';
+      if (man && !pr) made++;
+      const st = man ? h('td', { class: pr ? 'fail' : 'pass', title: pr || 'Created correctly' }, pr ? (pr === 'not created yet' ? '\u25cb' : '\u2716') : '\u2714') : null;
+      tb.append(h('tr', { title: d.desc + (pr ? '\n' + pr : '') }, st, h('td', null, d.name, d.desc ? h('div', { class: 'dsc' }, d.desc) : null), h('td', null, d.type), h('td', { class: 'mono' }, isPhys(d.alias) ? d.alias : (man ? '' : d.alias || ''))));
     });
     tbl.append(tb);
-    box.append(h('fieldset', { class: 'gb' }, h('legend', null, 'Controller Tags (already created)'), tbl));
+    const legend = man ? 'Tags to create (' + made + '/' + reqDefs.length + ' done)' : 'Controller Tags (already created)';
+    const gbt = h('fieldset', { class: 'gb' }, h('legend', null, legend), tbl);
+    if (man) {
+      const nb = h('button', { type: 'button', class: 'b', style: 'margin-top:4px', disabled: running ? true : null }, 'New Tag...');
+      nb.addEventListener('click', () => newTagDialog());
+      gbt.append(h('div', { style: 'color:#555;margin-top:4px' }, 'Create each tag with this name and Data Type. I/O tags are aliases for the module point shown. '), nb);
+    }
+    box.append(gbt);
     if (prog.order.length > 1) box.append(h('div', { style: 'color:#555' }, 'Routines in this program: ' + prog.order.join(', ')));
     // hints
     const nh = S.hints[ex.id] || 0;
@@ -935,13 +1027,19 @@
         sb.append(h('div', { class: 'soln' }, ex.solution[n]));
       }
       const lb = h('button', { type: 'button', class: 'b', style: 'margin-top:4px' }, 'Load into editor');
-      lb.addEventListener('click', () => confirmBox('Load solution', 'Replace your program with the model solution? (You can Undo.) The exercise will count as "assisted" when you pass it.', () => {
+      lb.addEventListener('click', () => confirmBox('Load solution', 'Replace your program with the model solution' + (manual() ? ' and create any missing tags' : '') + '? (You can Undo.) The exercise will count as "assisted" when you pass it.', () => {
         mutate(() => {
           for (const n of Object.keys(ex.solution)) {
             prog.routines[n] = LL.parseRoutine(ex.solution[n]);
             if (!prog.order.includes(n)) prog.order.push(n);
           }
           ensureRungs(); sel = null;
+          if (manual()) for (const rq of reqDefs) {
+            if (prog.userTags.find((t) => t.name === rq.name)) continue;
+            const t = { name: rq.name, type: rq.type, desc: rq.desc };
+            if (isPhys(rq.alias)) t.alias = rq.alias;
+            prog.userTags.push(t);
+          }
         });
         S.progress[ex.id] = Object.assign({}, S.progress[ex.id], { usedSolution: true });
         renderTabs();
@@ -1029,7 +1127,7 @@
     if (graderResult.verifyErrors.length) {
       const d = h('div');
       d.append(h('div', { class: 'gr-sum fail' }, 'Verify failed - fix these first:'));
-      graderResult.verifyErrors.forEach((e) => d.append(h('div', { class: 'msg' }, (e.routine ? e.routine + ' rung ' + e.rung + ': ' : '') + e.msg)));
+      graderResult.verifyErrors.forEach((e) => d.append(h('div', { class: 'msg' }, (e.routine ? e.routine + (e.rung !== undefined ? ' rung ' + e.rung : '') + ': ' : '') + e.msg)));
       return d;
     }
     const ok = graderResult.results.filter((r) => r.pass).length, n = graderResult.results.length;
@@ -1087,7 +1185,11 @@
   }
   function pushInput(d) { if (running && sim) sim.set(d.name, inVal(d)); }
   function renderIO() {
-    const ins = defs.filter((d) => d.io === 'in'), outs = defs.filter((d) => d.io === 'out');
+    // In create-tags mode the field devices are still wired to the modules; a device only reaches
+    // the program once a correct alias tag exists for its I/O point.
+    const pick = (dir) => (manual() ? reqDefs.filter((d) => d.io === dir).map((d) => defByName[d.name] && defByName[d.name].mapped ? defByName[d.name] : Object.assign({}, d, { unmapped: true })) : defs.filter((d) => d.io === dir));
+    const ins = pick('in'), outs = pick('out');
+    outDevs = [];
     const wrap = h('div');
     const box = h('div', { class: 'iosim' });
     const gi = h('fieldset', { class: 'iogrp' }, h('legend', null, 'Field Inputs'));
@@ -1103,7 +1205,13 @@
     wrap.append(h('div', { class: 'iohint' }, running ? 'Controller in Run mode: operate the inputs. Ctrl+click a push button to latch it pressed.' : 'Go Online (F5) to run your program, then operate the inputs here.'));
     return wrap;
   }
-  function devWrap(d, w) { return h('div', { class: 'dev', title: d.name + ' (' + d.alias + ')' }, w, h('div', { class: 'dn' }, d.name), d.desc ? h('div', { class: 'dd' }, d.desc) : null); }
+  function devWrap(d, w) {
+    if (d.unmapped) {
+      const where = isPhys(d.alias) ? d.alias : 'HMI ' + d.type;
+      return h('div', { class: 'dev unmapped', title: 'No tag for this device yet. Create tag ' + d.name + (isPhys(d.alias) ? ' as an alias for ' + d.alias : ' (' + d.type + ')') + '.' }, w, h('div', { class: 'dn' }, where), h('div', { class: 'dd' }, d.desc + ' - no tag'));
+    }
+    return h('div', { class: 'dev', title: d.name + ' (' + d.alias + ')' }, w, h('div', { class: 'dn' }, d.name), d.desc ? h('div', { class: 'dd' }, d.desc) : null);
+  }
   function inputDev(d) {
     const s = ioState[d.name] || (ioState[d.name] = {});
     let w;
@@ -1161,11 +1269,12 @@
     else if (d.kind === 'disp') w = h('div', { class: 'disp' }, '0');
     else w = h('div', null, '?');
     d._ow = w;
+    outDevs.push(d);
     return devWrap(d, w);
   }
   function updateLiveBottom() {
-    const val = (d) => (running && sim ? sim.get(d.name) : (d.io === 'in' ? inVal(d) : 0));
-    for (const d of defs) {
+    const val = (d) => (d.unmapped ? 0 : running && sim ? sim.get(d.name) : (d.io === 'in' ? inVal(d) : 0));
+    for (const d of outDevs.concat(defs.filter((x) => outDevs.indexOf(x) < 0))) {
       if (d._ow && d._ow.isConnected) {
         const v = val(d);
         const w = d._ow;
@@ -1239,7 +1348,8 @@
   // ---------- Grader ----------
   function submit() {
     if (editingOp) editingOp.blur();
-    const res = LL.runTests(prog.routines, ex, prog.userTags, DT);
+    const ti = tagIssues();
+    const res = ti.length ? { verifyErrors: ti, results: [] } : LL.runTests(prog.routines, ex, prog.userTags, DT);
     graderResult = res;
     bTabR = 'grader';
     const p = S.progress[ex.id] = Object.assign({ attempts: 0 }, S.progress[ex.id]);
@@ -1338,7 +1448,7 @@
     ['Logic', [
       { label: 'Verify Routine', act: verifyCmd },
       { label: 'Add Routine...', act: addRoutineDialog, dis: running },
-      { label: 'New Tag...', act: newTagDialog, dis: running },
+      { label: 'New Tag...', act: () => newTagDialog(), dis: running },
     ]],
     ['Communications', [
       { label: running ? 'Go Offline' : 'Go Online', sc: 'F5', act: () => (running ? goOffline() : goOnline(true)) },
@@ -1357,6 +1467,8 @@
       { label: 'Next Unsolved Exercise', act: nextUnsolved },
       '-',
       { label: 'Unlock All Levels', chk: S.unlockAll, act: () => { S.unlockAll = !S.unlockAll; saveSoon(); renderExTree(); } },
+      { label: 'Tags Already Created', chk: !S.manualTags, act: () => setManual(false) },
+      { label: 'Create Tags Myself (Studio 5000 style)', chk: !!S.manualTags, act: () => setManual(true) },
       { label: 'Reset This Exercise', act: resetExercise },
     ]],
     ['Window', [
@@ -1398,6 +1510,24 @@
     });
   }
 
+  function setManual(on) {
+    if (!!S.manualTags === on) return;
+    if (running) goOffline();
+    const apply = () => {
+      S.manualTags = on;
+      rebuildDefs(); renderAll(); saveSoon();
+      flash(on ? 'Create Tags Myself: build the tag database from the Exercise Brief.' : 'Tags Already Created: the exercise tags are created for you.');
+    };
+    if (on && !S.seenManual) {
+      S.seenManual = true;
+      dialog({ title: 'Create Tags Myself', body: h('div', { style: 'max-width:480px;line-height:1.5' },
+        h('p', null, 'Every exercise now starts with an empty tag database, like a new Studio 5000 project.'),
+        h('p', null, 'Create each tag listed under "Tags to create" in the Exercise Brief (the New Tag button, or right-click an undefined operand in a rung). I/O tags are Alias tags for a module point, e.g. Start_PB -> Local:1:I.Data.0. Internal tags, timers and counters are Base tags.'),
+        h('p', null, 'The I/O Simulator only reaches your program once the matching alias tag exists. The grader checks your tags before it runs the tests.'),
+        h('p', null, 'Exercises > Tags Already Created switches back at any time; tags you created are kept.')),
+        buttons: [{ label: 'OK', pri: true, act: apply }, { label: 'Cancel' }] });
+    } else apply();
+  }
   function verifyCmd() {
     doVerify();
     bTabL = 'errors';
@@ -1544,6 +1674,7 @@
     if (ev.ctrlKey && (k === 'v' || k === 'V')) { ev.preventDefault(); paste(); return; }
     if (ev.ctrlKey && (k === 'r' || k === 'R')) { ev.preventDefault(); addRung(); return; }
     if (ev.ctrlKey && (k === 'b' || k === 'B')) { ev.preventDefault(); addBranch(); return; }
+    if (ev.ctrlKey && (k === 't' || k === 'T')) { ev.preventDefault(); newTagDialog(); return; }
     if (ev.ctrlKey && (k === 'f' || k === 'F')) { ev.preventDefault(); searchResult = null; bTabR = 'search'; renderBottom(); return; }
     if (ev.ctrlKey && k === 'ArrowRight') { ev.preventDefault(); gotoIdx(EXR.list.indexOf(ex) + 1); return; }
     if (ev.ctrlKey && k === 'ArrowLeft') { ev.preventDefault(); gotoIdx(EXR.list.indexOf(ex) - 1); return; }

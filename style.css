@@ -259,3 +259,7 @@ textarea { font-family: 'Courier New', monospace; }
 ::-webkit-scrollbar-track { background: #F4F3EE; }
 ::-webkit-scrollbar-thumb { background: linear-gradient(90deg, #C8D6FB, #B6CAF8); border: 1px solid #98ABDB; border-radius: 2px; }
 ::-webkit-scrollbar-corner { background: #ECE9D8; }
+
+.dev.unmapped { opacity: .45; }
+.dev.unmapped > :first-child { pointer-events: none; }
+.dlg select:disabled { color: #777; background: #F4F3EE; }
