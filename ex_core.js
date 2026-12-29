@@ -23,5 +23,23 @@
     ['Tap ' + stop + ' drops ' + out, 'tap ' + start + ';wait 200;tap ' + stop + ';wait 200;expect ' + out + '=0'],
     [stop + ' held beats ' + start, 'press ' + stop + ';press ' + start + ';wait 200;expect ' + out + '=0'],
   ];
+  // Separate exercise registries for the other trainer modes (ids get a prefix: M1.1, T1.1, H1.1)
+  X.registry = function (prefix) {
+    const R = { prefix, levels: [], list: [] };
+    R.level = function (n, name, blurb) { R.cur = { n, name, blurb, ex: [] }; R.levels.push(R.cur); };
+    R.add = function (o) {
+      o.level = R.cur.n;
+      o.num = R.cur.ex.length + 1;
+      o.id = prefix + R.cur.n + '.' + o.num;
+      o.tests = (o.tests || []).map((t) => (Array.isArray(t) ? { name: t[0], script: t[1] } : t));
+      if (typeof o.solution === 'string') o.solution = { MainRoutine: o.solution };
+      if (typeof o.starter === 'string') o.starter = { MainRoutine: o.starter };
+      R.cur.ex.push(o);
+      R.list.push(o);
+      return o;
+    };
+    return R;
+  };
+  G.LLREG = { vm: X.registry('M'), ts: X.registry('T'), hmi: X.registry('H') };
   if (typeof module !== 'undefined') module.exports = X;
 })(typeof window !== 'undefined' ? window : globalThis);

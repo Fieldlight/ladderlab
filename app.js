@@ -1,7 +1,11 @@
 /* LadderLab application: ladder editor, simulator UI, exercises, persistence. */
 (function () {
   'use strict';
-  const LL = window.LL, EXR = window.LLX;
+  const LL = window.LL, LLX = window.LLX;
+  const REG = { ladder: LLX, vm: window.LLREG.vm, ts: window.LLREG.ts, hmi: window.LLREG.hmi };
+  const MODES = [['ladder', 'Ladder Logic', 'Ladder Logic exercises'], ['vm', 'Virtual Machines', 'Program real (virtual) machines'], ['ts', 'Troubleshooting', 'Find faults on working systems'], ['hmi', 'HMI Programming', 'Build operator screens']];
+  const HM = window.LLHMI, ENV = window.LLEnv;
+  let EXR = LLX;
   const I = LL.I;
   const $ = (id) => document.getElementById(id);
   const h = (tag, attrs, ...kids) => {
@@ -79,6 +83,17 @@
   let saveTimer = 0;
   let editingOp = null;
   let outDevs = [];
+  // other trainer modes
+  let env = null;            // field environment (virtual machine, faults, forces) for non-ladder modes
+  let forces = {};           // I/O forces: tag -> value
+  let forcesOn = true;
+  let hmiScreen = 'Main', hmiSel = null, hmiRT = null;
+  let plantView = null, modLeds = [], trendCv = null;
+  let trendBuf = [], trendSel = {}, trendFreeze = false, trendTick = 0;
+  const tsPick = {};
+  function mode() { return S.mode && REG[S.mode] ? S.mode : 'ladder'; }
+  function isLad() { return mode() === 'ladder'; }
+  function modeName(m) { return (MODES.find((x) => x[0] === (m || mode())) || MODES[0])[1]; }
 
   // ---------- Persistence ----------
   const API = 'api/state';
@@ -106,11 +121,12 @@
     const r = {};
     for (const n of prog.order) r[n] = LL.routineText(prog.routines[n]);
     S.programs[ex.id] = { routines: r, order: prog.order.slice(), userTags: prog.userTags.slice() };
+    if (prog.hmi) S.programs[ex.id].hmi = HM.clone(prog.hmi);
   }
 
   // ---------- Exercises ----------
   const byId = {};
-  EXR.list.forEach((e) => { byId[e.id] = e; });
+  Object.values(REG).forEach((R) => R.list.forEach((e) => { byId[e.id] = e; }));
   function levelStats(lv) {
     const L = EXR.levels.find((l) => l.n === lv);
     const done = L.ex.filter((e) => S.progress[e.id] && S.progress[e.id].passed).length;
@@ -138,8 +154,8 @@
   function loadExercise(id, opts) {
     if (running) goOffline();
     if (ex && prog) storeProgram();
-    ex = byId[id] || EXR.list[0];
-    S.cur = ex.id;
+    ex = byId[id] && EXR.list.includes(byId[id]) ? byId[id] : EXR.list[0];
+    if (isLad()) S.cur = ex.id; else (S.curBy = S.curBy || {})[mode()] = ex.id;
     const saved = S.programs[ex.id];
     prog = null;
     if (saved && !(opts && opts.fresh)) {
@@ -147,16 +163,28 @@
         const routines = {};
         for (const n of saved.order) routines[n] = LL.parseRoutine(saved.routines[n] || '');
         prog = { routines, order: saved.order.slice(), userTags: (saved.userTags || []).slice() };
+        if (saved.hmi) prog.hmi = HM.clone(saved.hmi);
       } catch (err) { prog = null; }
     }
     if (!prog) prog = starterProgram(ex);
+    if (ex.hmiSolution && !prog.hmi) prog.hmi = HM.clone(ex.hmiStarter || HM.newDoc());
     ensureRungs();
     curRoutine = 'MainRoutine';
-    centerTab = 'routine';
+    centerTab = prog.hmi ? 'hmi' : 'routine';
+    hmiScreen = 'Main'; hmiSel = null;
+    forces = {}; forcesOn = true; trendBuf = []; trendSel = {};
+    if (!isLad()) {
+      if (bTabL === 'machine' && !ex.plant) bTabL = 'io';
+      if (ex.plant && (bTabL === 'io' || bTabL === 'watch')) bTabL = 'machine';
+      if (!ex.plant && !bTabL) bTabL = 'io';
+      LL.buildTagDefs(ex, []).filter((d) => d.io !== 'int').slice(0, 6).forEach((d) => { trendSel[d.name] = true; });
+    } else if (['machine', 'modules', 'trend'].includes(bTabL)) bTabL = 'io';
+    sim = null;
     sel = null; undoStack = []; redoStack = [];
     graderResult = null; edits = false;
     ioState = {}; latched = {};
     rebuildDefs();
+    env = isLad() ? null : makeEnv();
     renderAll();
     saveSoon();
   }
@@ -169,7 +197,7 @@
     Array.from({ length: 8 }, (_, i) => ({ a: 'Local:4:O.Ch' + i + 'Data', type: 'REAL', mod: '[4] AO' })));
   const isPhys = (a) => /^Local:/.test(a || '');
   let reqDefs = [], reqByName = {};
-  function manual() { return !!S.manualTags; }
+  function manual() { return !!S.manualTags && isLad(); }
   // Does a user-created tag match the exercise's required tag? Returns '' when it does, else the problem.
   function tagProblem(req, ut) {
     if (!ut) return 'not created yet';
@@ -225,13 +253,14 @@
   function snapshot() {
     const r = {};
     for (const n of prog.order) r[n] = LL.routineText(prog.routines[n]);
-    return JSON.stringify({ r, order: prog.order, userTags: prog.userTags, cur: curRoutine });
+    return JSON.stringify({ r, order: prog.order, userTags: prog.userTags, cur: curRoutine, hmi: prog.hmi || null });
   }
   function restore(js) {
     const o = JSON.parse(js);
     const routines = {};
     for (const n of o.order) routines[n] = LL.parseRoutine(o.r[n]);
     prog.routines = routines; prog.order = o.order; prog.userTags = o.userTags;
+    if (o.hmi) { prog.hmi = o.hmi; if (!prog.hmi.screens.find((x) => x.name === hmiScreen)) hmiScreen = prog.hmi.screens[0].name; }
     curRoutine = prog.order.includes(o.cur) ? o.cur : 'MainRoutine';
     ensureRungs();
     sel = null;
@@ -440,6 +469,8 @@
     wrap.innerHTML = '';
     liveNodes = [];
     if (centerTab === 'tags') { wrap.append(renderTagEditor()); return; }
+    if (centerTab === 'hmi' && prog.hmi) { wrap.append(renderHmiEditor()); fitHmi(); return; }
+    hmiRT = null;
     doVerify();
     const eset = errorRungs();
     const lad = h('div', { class: 'ladder' + (running ? ' running' : '') });
@@ -908,13 +939,26 @@
       t.append(tab);
     });
     const tt = h('span', { class: 'tab' + (centerTab === 'tags' ? ' on' : '') }, 'Controller Tags');
-    tt.addEventListener('click', () => { centerTab = 'tags'; renderTabs(); renderLadder(); renderOrg(); });
+    tt.addEventListener('click', () => { centerTab = 'tags'; renderTabs(); renderLadder(); renderOrg(); renderPalette(); });
     t.append(tt);
     const add = h('span', { class: 'tab', title: 'Add a new routine' }, '+ Routine');
     add.addEventListener('click', addRoutineDialog);
     t.append(add);
+    if (prog.hmi) {
+      t.append(h('span', { class: 'tab-gap' }));
+      prog.hmi.screens.forEach((sc) => {
+        const st = h('span', { class: 'tab hmitab' + (centerTab === 'hmi' && hmiScreen === sc.name ? ' on' : ''), title: 'HMI display ' + sc.name + ' (right-click to rename or delete)' }, '\u25a3 ' + sc.name);
+        st.addEventListener('click', () => openHmi(sc.name));
+        st.addEventListener('contextmenu', (ev) => { ev.preventDefault(); popup(ev, [{ label: 'Open', act: () => openHmi(sc.name) }, { label: 'Rename Display...', act: () => hmiScreenDialog(sc.name), dis: running }, { label: 'Delete Display', act: () => hmiDeleteScreen(sc.name), dis: running || prog.hmi.screens.length < 2 }]); });
+        t.append(st);
+      });
+      const ad = h('span', { class: 'tab', title: 'Add an HMI display' }, '+ Display');
+      ad.addEventListener('click', () => { if (!running) hmiScreenDialog(); });
+      t.append(ad);
+    }
   }
-  function openRoutine(n) { curRoutine = n; centerTab = 'routine'; sel = null; renderTabs(); renderLadder(); renderOrg(); updateStatus(); }
+  function openRoutine(n) { const was = centerTab; curRoutine = n; centerTab = 'routine'; sel = null; renderTabs(); renderLadder(); renderOrg(); updateStatus(); if (was === 'hmi') renderPalette(); }
+  function openHmi(n) { hmiScreen = n; centerTab = 'hmi'; hmiSel = null; renderTabs(); renderLadder(); renderOrg(); renderPalette(); updateStatus(); }
 
   function renderOrg() {
     const t = $('orgTree');
@@ -990,6 +1034,7 @@
       p.passed ? h('span', { class: 'badge ' + (p.assisted ? 'ast' : 'ok') }, p.assisted ? 'Passed (assisted)' : 'Passed') : h('span', { class: 'badge' }, p.attempts ? 'Attempted ' + p.attempts + 'x' : 'Not attempted')));
     box.append(h('fieldset', { class: 'gb' }, h('legend', null, 'Scenario'), h('p', null, ex.brief)));
     if (ex.concept) box.append(h('div', { class: 'concept' }, h('b', null, 'Concept: '), ex.concept));
+    briefModeExtras(box);
     // tags table
     const man = manual();
     const tbl = h('table', { class: 'tt iotbl' }, h('thead', null, h('tr', null, man ? h('th', null, '') : null, h('th', null, 'Name'), h('th', null, 'Data Type'), h('th', null, 'Alias For'))));
@@ -1021,11 +1066,13 @@
     box.append(hb);
     // solution
     const sb = h('fieldset', { class: 'gb' }, h('legend', null, 'Solution'));
-    if (S.solShown[ex.id]) {
+    if (ex.kind === 'diagnose') { /* the diagnosis form above replaces the solution */ }
+    else if (S.solShown[ex.id]) {
       for (const n of Object.keys(ex.solution)) {
         if (Object.keys(ex.solution).length > 1) sb.append(h('div', { style: 'margin-top:4px;font-weight:bold' }, n));
-        sb.append(h('div', { class: 'soln' }, ex.solution[n]));
+        sb.append(h('div', { class: 'soln' }, ex.solution[n] || '(no rungs needed)'));
       }
+      if (ex.hmiSolution) sb.append(h('div', { style: 'margin-top:4px;font-weight:bold' }, 'HMI'), h('div', { class: 'soln' }, hmiDescribe(ex.hmiSolution)));
       const lb = h('button', { type: 'button', class: 'b', style: 'margin-top:4px' }, 'Load into editor');
       lb.addEventListener('click', () => confirmBox('Load solution', 'Replace your program with the model solution' + (manual() ? ' and create any missing tags' : '') + '? (You can Undo.) The exercise will count as "assisted" when you pass it.', () => {
         mutate(() => {
@@ -1034,6 +1081,7 @@
             if (!prog.order.includes(n)) prog.order.push(n);
           }
           ensureRungs(); sel = null;
+          if (ex.hmiSolution) { prog.hmi = HM.clone(ex.hmiSolution); hmiScreen = 'Main'; hmiSel = null; }
           if (manual()) for (const rq of reqDefs) {
             if (prog.userTags.find((t) => t.name === rq.name)) continue;
             const t = { name: rq.name, type: rq.type, desc: rq.desc };
@@ -1050,13 +1098,13 @@
       sbt.addEventListener('click', () => confirmBox('Show solution', 'Have a real go first - the hints help a lot. Show the model solution anyway?', () => { S.solShown[ex.id] = true; renderBrief(); saveSoon(); }));
       sb.append(sbt, h('span', { style: 'color:#666;margin-left:6px' }, 'Any working program passes.'));
     }
-    box.append(sb);
+    if (ex.kind !== 'diagnose') box.append(sb);
     const idx = EXR.list.indexOf(ex);
     const back = h('button', { type: 'button', class: 'b', disabled: idx <= 0 ? true : null }, '\u25c4 Back');
     back.addEventListener('click', () => gotoIdx(idx - 1));
     const next = h('button', { type: 'button', class: 'b', disabled: idx >= EXR.list.length - 1 ? true : null }, 'Next \u25ba');
     next.addEventListener('click', () => gotoIdx(idx + 1));
-    const sub = h('button', { type: 'button', class: 'b pri' }, 'Submit to Grader');
+    const sub = h('button', { type: 'button', class: 'b pri' }, ex.kind === 'diagnose' ? 'Submit Diagnosis' : 'Submit to Grader');
     sub.addEventListener('click', submit);
     box.append(h('div', { class: 'navrow' }, back, sub, next));
     b.append(box);
@@ -1072,9 +1120,13 @@
   // ---------- Bottom panes ----------
   function renderBottom() {
     const tl = $('bTabsL'), tr = $('bTabsR');
+    $('bottomPane').classList.toggle('wide', !isLad());
     tl.innerHTML = ''; tr.innerHTML = '';
     const nerr = errs.length;
-    [['io', 'I/O Simulator'], ['watch', 'Watch'], ['errors', 'Errors' + (nerr ? ' (' + nerr + ')' : '')]].forEach(([k, l]) => {
+    const ltabs = isLad() ? [['io', 'I/O Simulator'], ['watch', 'Watch'], ['errors', 'Errors' + (nerr ? ' (' + nerr + ')' : '')]]
+      : [].concat(ex.plant ? [['machine', 'Machine View']] : [], [['io', 'I/O Simulator'], ['modules', 'I/O Modules'], ['trend', 'Trend'], ['watch', 'Watch'], ['errors', 'Errors' + (nerr ? ' (' + nerr + ')' : '')]]);
+    if (!ltabs.find((x) => x[0] === bTabL)) bTabL = ltabs[0][0];
+    ltabs.forEach(([k, l]) => {
       const t = h('span', { class: 'tab' + (bTabL === k ? ' on' : '') }, l);
       t.addEventListener('click', () => { bTabL = k; renderBottom(); });
       tl.append(t);
@@ -1086,7 +1138,11 @@
     });
     const bl = $('bBodyL');
     bl.innerHTML = '';
+    plantView = null; modLeds = []; trendCv = null; machDevs = [];
     if (bTabL === 'io') bl.append(renderIO());
+    else if (bTabL === 'machine') bl.append(renderMachine());
+    else if (bTabL === 'modules') bl.append(renderModules());
+    else if (bTabL === 'trend') bl.append(renderTrend());
     else if (bTabL === 'watch') bl.append(renderWatch());
     else bl.append(renderErrors());
     const br = $('bBodyR');
@@ -1183,7 +1239,7 @@
     if (s && s.value !== undefined) return s.value;
     return d.init || 0;
   }
-  function pushInput(d) { if (running && sim) sim.set(d.name, inVal(d)); }
+  function pushInput(d) { if (env) env.setField(d.name, inVal(d)); else if (running && sim) sim.set(d.name, inVal(d)); }
   function renderIO() {
     // In create-tags mode the field devices are still wired to the modules; a device only reaches
     // the program once a correct alias tag exists for its I/O point.
@@ -1195,14 +1251,14 @@
     const gi = h('fieldset', { class: 'iogrp' }, h('legend', null, 'Field Inputs'));
     const go = h('fieldset', { class: 'iogrp' }, h('legend', null, 'Field Outputs'));
     const di = h('div', { class: 'devs' }), dout = h('div', { class: 'devs' });
-    ins.forEach((d) => di.append(inputDev(d)));
+    ins.forEach((d) => di.append(env && env.isPlantIn(d.name) ? machineDev(d) : inputDev(d)));
     outs.forEach((d) => dout.append(outputDev(d)));
     if (!ins.length) di.append(h('span', { style: 'color:#777' }, '(none)'));
     if (!outs.length) dout.append(h('span', { style: 'color:#777' }, '(none)'));
     gi.append(di); go.append(dout);
     box.append(gi, go);
     wrap.append(box);
-    wrap.append(h('div', { class: 'iohint' }, running ? 'Controller in Run mode: operate the inputs. Ctrl+click a push button to latch it pressed.' : 'Go Online (F5) to run your program, then operate the inputs here.'));
+    wrap.append(h('div', { class: 'iohint' }, (env && env.plant ? 'Sensors marked MACHINE are operated by the machine. ' : '') + (running ? 'Controller in Run mode: operate the inputs. Ctrl+click a push button to latch it pressed.' : 'Go Online (F5) to run your program, then operate the inputs here.')));
     return wrap;
   }
   function devWrap(d, w) {
@@ -1273,7 +1329,8 @@
     return devWrap(d, w);
   }
   function updateLiveBottom() {
-    const val = (d) => (d.unmapped ? 0 : running && sim ? sim.get(d.name) : (d.io === 'in' ? inVal(d) : 0));
+    const val = (d) => (d.unmapped ? 0 : env && running && d.io === 'out' ? (env.dev[d.name] || 0) : running && sim ? sim.get(d.name) : (d.io === 'in' ? inVal(d) : 0));
+    updateModeLive();
     for (const d of outDevs.concat(defs.filter((x) => outDevs.indexOf(x) < 0))) {
       if (d._ow && d._ow.isConnected) {
         const v = val(d);
@@ -1311,6 +1368,11 @@
     if (!sim || fresh || !running) {
       sim = new LL.Sim(prog.routines, defs);
       for (const d of defs) if (d.io === 'in') sim.set(d.name, inVal(d));
+      if (!isLad()) {
+        env = makeEnv();
+        for (const d of defs) if (d.io === 'in' && !env.isPlantIn(d.name)) env.setField(d.name, inVal(d));
+        trendBuf = []; trendTick = 0;
+      }
     }
     running = true;
     sel = sel && sel.type === 'rung' ? sel : null;
@@ -1333,7 +1395,12 @@
     if (el > 250) el = 250;
     acc += el;
     let n = 0;
-    while (acc >= DT && n < 40) { sim.scan(DT); acc -= DT; n++; if (sim.fault) break; }
+    while (acc >= DT && n < 40) {
+      if (env) env.pre(sim, DT);
+      sim.scan(DT);
+      if (env) { env.post(sim, DT); if (++trendTick % 5 === 0) trendSample(); }
+      acc -= DT; n++; if (sim.fault) break;
+    }
     if (sim.fault) {
       running = false;
       updateStatus();
@@ -1348,8 +1415,16 @@
   // ---------- Grader ----------
   function submit() {
     if (editingOp) editingOp.blur();
+    if (ex.kind === 'diagnose' && tsPick[ex.id] === undefined) { msgBox('Diagnosis', 'Choose your diagnosis in the Exercise Brief first (the "Your Diagnosis" box), then submit it.'); return; }
     const ti = tagIssues();
-    const res = ti.length ? { verifyErrors: ti, results: [] } : LL.runTests(prog.routines, ex, prog.userTags, DT);
+    let res;
+    if (ex.kind === 'diagnose') {
+      const ok = tsPick[ex.id] === ex.question.answer;
+      res = { verifyErrors: [], results: [{ name: 'Diagnosis: ' + ex.question.options[tsPick[ex.id]], pass: ok, msg: ok ? '' : 'That is not the cause. Look at the evidence again: compare the field device, the module LED and the tag value.' }] };
+      if (ok) S.progress[ex.id] = Object.assign({}, S.progress[ex.id], { answered: true });
+    } else if (ti.length) res = { verifyErrors: ti, results: [] };
+    else if (isLad()) res = LL.runTests(prog.routines, ex, prog.userTags, DT);
+    else res = LL.runTests(prog.routines, ex, prog.userTags, DT, { env: (d) => ENV.make(ex, d, { hmiCmd: (c, a, ctx) => HM.cmd(prog.hmi || HM.newDoc(), c, a, ctx) }) });
     graderResult = res;
     bTabR = 'grader';
     const p = S.progress[ex.id] = Object.assign({ attempts: 0 }, S.progress[ex.id]);
@@ -1366,7 +1441,8 @@
       const nxt = EXR.list[idx + 1];
       const lvDone = levelStats(ex.level);
       const body = h('div', { style: 'max-width:440px' }, h('div', { class: 'bigok' }, h('span', { class: 'tick' }, '\u2714'), 'Exercise ' + ex.id + ' passed!'),
-        h('p', null, 'All ' + res.results.length + ' tests passed' + (p.assisted ? ' (assisted - you viewed the solution).' : '.')),
+        h('p', null, ex.kind === 'diagnose' ? 'Correct diagnosis.' : 'All ' + res.results.length + ' tests passed' + (p.assisted ? ' (assisted - you viewed the solution).' : '.')),
+        ex.kind === 'diagnose' ? h('p', { style: 'color:#333' }, ex.question.explain) : null,
         h('p', null, 'Level ' + ex.level + ': ' + lvDone.done + ' / ' + lvDone.total + ' complete.' + (nxt && nxt.level !== ex.level && !levelUnlocked(nxt.level) ? ' Pass ' + Math.ceil(lvDone.total * 0.8) + ' to unlock the next level.' : '')));
       dialog({ title: 'Grader', body, buttons: nxt ? [{ label: 'Next Exercise \u25ba', pri: true, act: () => gotoIdx(idx + 1) }, { label: 'Stay Here' }] : [{ label: 'OK', pri: true }] });
     } else {
@@ -1376,10 +1452,451 @@
     }
   }
 
+  // =====================================================================
+  // ---------- Trainer modes: Virtual Machines / Troubleshooting / HMI ----------
+  // =====================================================================
+  let machDevs = [];
+  function makeEnv() {
+    const e = ENV.make(ex, defs, {});
+    e.forces = forces; e.forcesOn = forcesOn;
+    return e;
+  }
+  function startId() {
+    const id = isLad() ? S.cur : (S.curBy || {})[mode()];
+    return byId[id] && EXR.list.includes(byId[id]) ? id : EXR.list[0].id;
+  }
+  function applySplitForMode() {
+    if (window.LLApp_applySplit) window.LLApp_applySplit(isLad() ? ((S.ui && S.ui.bottomH) || 216) : ((S.ui && S.ui.bottomH2) || 340));
+  }
+  const MODE_INTRO = {
+    ladder: ['Ladder Logic', 'The original LadderLab course: 300 exercises in 12 levels. Inputs are operated by hand in the I/O Simulator. Your progress here is kept separately from the other modes.'],
+    vm: ['Virtual Machines', 'The Ladder Logic exercises again, but now your program runs a machine: a conveyor, a tank, pneumatic cylinders, a door, traffic lights, an oven and an elevator. The machine operates its own sensors - photo-eyes see boxes, level switches see liquid, limit switches see the door - so your logic has to cope with real timing. Watch it in the Machine View tab (bottom pane) and use the machine buttons to add boxes, cause jams and so on. The grader runs your program against the same machine model. Each brief says which Ladder exercise it is based on.'],
+    ts: ['Troubleshooting', 'Working systems with a hidden fault. Decide whether the problem is in the field (sensor, wiring, output device) or in the program. Your tools: the I/O Modules tab (module LEDs show what reaches the terminals), Watch, Trend (signal history) and I/O forces (right-click a module point). Diagnose exercises: choose the cause in the brief and Submit Diagnosis. Fix exercises: find the program bug, correct it and submit to the grader.'],
+    hmi: ['HMI Programming', 'Build operator screens (PanelView style) for PLC programs. The HMI display tabs (\u25a3 Main) sit next to the routine tabs; while a display is open the toolbar palette shows HMI objects. Offline you design the display: drag objects, double-click for properties. Online the display runs: press your buttons, type into entries and watch the indicators. The grader presses your HMI buttons and checks what your indicators show.'],
+  };
+  function showModeIntro(m) {
+    const [t, txt] = MODE_INTRO[m];
+    msgBox(t + ' mode', h('div', { style: 'max-width:520px;line-height:1.5' }, h('p', null, txt), h('p', { style: 'color:#555' }, 'Switch modes with the Mode menu or the Mode box on the toolbar. Each mode remembers its own exercise and progress.')));
+  }
+  function showModesHelp() {
+    msgBox('Trainer Modes', h('div', { style: 'max-width:560px;line-height:1.45' }, MODES.map(([k]) => h('p', null, h('b', null, MODE_INTRO[k][0] + ' (' + REG[k].list.length + ' exercises): '), MODE_INTRO[k][1]))));
+  }
+  function setMode(m) {
+    if (!REG[m] || m === mode()) { updateStatus(); return; }
+    if (running) goOffline();
+    storeProgram();
+    S.mode = m; EXR = REG[m];
+    openLevels.clear();
+    bTabL = 'io';
+    ex = null; prog = null;
+    loadExercise(startId());
+    applySplitForMode();
+    if (centerTab === 'hmi') fitHmi();
+    saveSoon();
+    flash('Mode: ' + modeName(m));
+    S.seenModes = S.seenModes || {};
+    if (m !== 'ladder' && !S.seenModes[m]) { S.seenModes[m] = true; showModeIntro(m); }
+  }
+
+  // ---------- brief extras ----------
+  function briefModeExtras(box) {
+    const m = mode();
+    if (m === 'ladder') return;
+    if (ex.based && byId[ex.based]) {
+      const b = byId[ex.based];
+      box.append(h('div', { class: 'based' }, '\u21b3 Based on Ladder exercise ' + b.id + ' - ' + b.title));
+    }
+    if (ex.plant && env && env.plant) {
+      const ms = Array.from(env.plantTags);
+      box.append(h('div', { class: 'concept' }, h('b', null, 'Machine: '), ms.length ? 'see the Machine View tab. The machine operates ' + ms.join(', ') + ' - you cannot click those; use the machine buttons (add box, jam, ...) to test your program.' : 'see the Machine View tab. Your outputs drive the machine; the operator devices are in the Operator Panel.'));
+    }
+    if (m === 'ts') box.append(h('div', { class: 'concept' }, h('b', null, 'Tools: '), 'I/O Modules tab (LEDs show what reaches the module terminals), Watch, Trend, and forces (right-click a module point). ', ex.kind === 'diagnose' ? h('b', null, 'The program is correct - find the fault in the field.') : h('b', null, 'The wiring is fine - the program has a bug. Fix it, test it, then Submit.')));
+    if (ex.kind === 'diagnose') {
+      const q = ex.question, p = S.progress[ex.id] || {};
+      if (p.passed && tsPick[ex.id] === undefined) tsPick[ex.id] = q.answer;
+      const fs = h('fieldset', { class: 'gb diag' }, h('legend', null, 'Your Diagnosis'), h('div', { style: 'margin-bottom:4px' }, h('b', null, q.q)));
+      q.options.forEach((opt, i) => {
+        const rb = h('input', { type: 'radio', name: 'diag' });
+        rb.checked = tsPick[ex.id] === i;
+        rb.addEventListener('change', () => { tsPick[ex.id] = i; });
+        fs.append(h('label', { class: 'dopt' }, rb, h('span', null, opt)));
+      });
+      const sb = h('button', { type: 'button', class: 'b pri', style: 'margin-top:4px' }, 'Submit Diagnosis');
+      sb.addEventListener('click', submit);
+      fs.append(sb);
+      if (p.passed) fs.append(h('div', { class: 'explain' }, h('b', null, 'Explanation: '), q.explain));
+      box.append(fs);
+    }
+    if (ex.req) {
+      const ul = h('ul', { class: 'req' });
+      ex.req.forEach((x) => ul.append(h('li', null, x)));
+      box.append(h('fieldset', { class: 'gb' }, h('legend', null, 'HMI Requirements'), ul, h('div', { style: 'color:#555' }, 'Build the display on the HMI tabs above the editor (\u25a3 Main). The grader presses your HMI buttons and reads your indicators.')));
+    }
+  }
+
+  // ---------- machine view ----------
+  function machineDev(d) {
+    const w = h('div', { class: 'sensor mach', title: 'Operated by the machine' }, h('span', { class: 'sl' }), d.kind === 'ain' ? '0' : 'OFF');
+    d._mw = w;
+    machDevs.push(d);
+    return devWrap(d, h('div', { style: 'display:flex;flex-direction:column;align-items:center;gap:1px' }, w, h('div', { class: 'mtag' }, 'MACHINE')));
+  }
+  function renderMachine() {
+    if (!env || !env.plant) return h('div', { class: 'msg' }, 'This exercise has no machine.');
+    const pl = env.plant;
+    plantView = pl.T.view(pl.c, pl.labels);
+    plantView.update(pl.st, env.io);
+    const acts = h('div', { class: 'macts' });
+    pl.T.actions.filter((a) => !a.show || a.show(pl.c)).forEach((a) => {
+      const b = h('button', { type: 'button', class: 'b', disabled: running ? null : true }, a.label);
+      b.addEventListener('click', () => { if (env && running) { env.act(a.id); updateLiveBottom(); } });
+      acts.append(b);
+    });
+    if (!running) acts.append(h('span', { style: 'color:#666' }, 'Go Online (F5) to start the machine.'));
+    const mapped = new Set(Object.values(pl.map));
+    outDevs = [];
+    const dv = h('div', { class: 'devs' });
+    defs.filter((d) => d.io === 'in' && !env.isPlantIn(d.name)).forEach((d) => dv.append(inputDev(d)));
+    defs.filter((d) => d.io === 'out' && !mapped.has(d.name)).forEach((d) => dv.append(outputDev(d)));
+    if (!dv.childNodes.length) dv.append(h('span', { style: 'color:#777' }, '(no panel devices)'));
+    return h('div', { class: 'machine' }, h('div', { class: 'mview' }, plantView.el, acts), h('fieldset', { class: 'iogrp opanel' }, h('legend', null, 'Operator Panel'), dv));
+  }
+
+  // ---------- I/O modules + forces ----------
+  function renderModules() {
+    const wrap = h('div', { class: 'mods' });
+    const N = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+    const mod = (slot, cat, title, pts, dir, analog) => {
+      const card = h('div', { class: 'mod' + (analog ? ' an' : '') }, h('div', { class: 'mh' }, 'Slot ' + slot + ' ' + cat), h('div', { class: 'msub' }, title));
+      pts.forEach((a, i) => {
+        const d = defs.find((x) => x.alias === a);
+        const led = h('span', { class: 'mled' });
+        const row = h('div', { class: 'mpt' + (d ? '' : ' unused') }, h('span', { class: 'mn' }, String(i)), led, h('span', { class: 'mt' }, d ? d.name : ''), h('span', { class: 'mf' }));
+        if (d) {
+          modLeds.push({ row, led, d, dir, analog });
+          row.title = a + ' = ' + d.name + (d.desc ? ' (' + d.desc + ')' : '') + '\nRight-click to force';
+          row.addEventListener('contextmenu', (ev) => { ev.preventDefault(); forceMenu(ev, d, analog); });
+        }
+        card.append(row);
+      });
+      return card;
+    };
+    wrap.append(mod(1, '1756-IB16', '16 pt 24V DC input', N(16, (i) => 'Local:1:I.Data.' + i), 'in'),
+      mod(2, '1756-OB16E', '16 pt 24V DC output', N(16, (i) => 'Local:2:O.Data.' + i), 'out'));
+    if (defs.some((d) => /^Local:3/.test(d.alias))) wrap.append(mod(3, '1756-IF8', '8 ch analog input (raw)', N(8, (i) => 'Local:3:I.Ch' + i + 'Data'), 'in', true));
+    if (defs.some((d) => /^Local:4/.test(d.alias))) wrap.append(mod(4, '1756-OF8', '8 ch analog output', N(8, (i) => 'Local:4:O.Ch' + i + 'Data'), 'out', true));
+    return h('div', null, h('div', { class: 'iohint' }, 'Input LEDs show the field wiring at the terminal; output LEDs show what the module drives. Right-click a point to force it (yellow F). ' + (running ? '' : 'Go Online to see live I/O.')), wrap);
+  }
+  function setForce(n, v) {
+    if (v === undefined) delete forces[n]; else forces[n] = v;
+    if (env) { env.forces = forces; env.forcesOn = forcesOn; }
+    flash(v === undefined ? 'Force removed from ' + n + '.' : n + ' forced to ' + v + '.');
+    updateStatus(); updateLiveBottom();
+  }
+  function removeAllForces() { for (const k of Object.keys(forces)) delete forces[k]; updateStatus(); updateLiveBottom(); flash('All forces removed.'); }
+  function forceMenu(ev, d, analog) {
+    const has = forces[d.name] !== undefined;
+    const items = analog ? [{ label: 'Force Value...', act: () => forceValue(d) }] : [{ label: 'Force On', act: () => setForce(d.name, 1) }, { label: 'Force Off', act: () => setForce(d.name, 0) }];
+    popup(ev, items.concat([{ label: 'Remove Force', act: () => setForce(d.name, undefined), dis: !has }, '-', { label: 'Remove All Forces', act: removeAllForces, dis: !Object.keys(forces).length }]));
+  }
+  function forceValue(d) {
+    const inp = h('input', { type: 'number', step: 'any', style: 'width:120px' });
+    inp.value = forces[d.name] !== undefined ? forces[d.name] : 0;
+    dialog({ title: 'Force ' + d.name, body: h('div', null, 'Force value for ' + d.name + (d.io === 'in' ? ' (raw counts 0-32767)' : '') + ': ', inp), focus: inp,
+      buttons: [{ label: 'Force', pri: true, act: () => { const v = Number(inp.value); if (isNaN(v)) return false; setForce(d.name, v); } }, { label: 'Cancel' }] });
+  }
+
+  // ---------- trend ----------
+  const TRC = ['#0050D0', '#D00000', '#008000', '#B05000', '#8000A0', '#007080', '#606000', '#D00070'];
+  function trendNames() { return defs.filter((d) => d.type !== 'TIMER' && d.type !== 'COUNTER' && trendSel[d.name]).map((d) => d.name); }
+  function trendSample() {
+    if (trendFreeze || !sim) return;
+    const v = {};
+    for (const d of defs) if (d.type !== 'TIMER' && d.type !== 'COUNTER') v[d.name] = Number(sim.get(d.name)) || 0;
+    trendBuf.push({ t: env ? env.t : 0, v });
+    if (trendBuf.length > 600) trendBuf.shift();
+  }
+  function renderTrend() {
+    const list = h('div', { class: 'trlist' });
+    defs.filter((d) => d.type !== 'TIMER' && d.type !== 'COUNTER').forEach((d) => {
+      const cb = h('input', { type: 'checkbox' });
+      cb.checked = !!trendSel[d.name];
+      cb.addEventListener('change', () => { if (cb.checked) trendSel[d.name] = true; else delete trendSel[d.name]; renderBottom(); });
+      const i = trendNames().indexOf(d.name);
+      list.append(h('label', { class: 'trl', title: d.desc }, cb, h('span', { class: 'sw', style: 'background:' + (i >= 0 ? TRC[i % TRC.length] : 'transparent') }), d.name));
+    });
+    const fr = h('input', { type: 'checkbox' });
+    fr.checked = trendFreeze;
+    fr.addEventListener('change', () => { trendFreeze = fr.checked; });
+    const clr = h('button', { type: 'button', class: 'b' }, 'Clear');
+    clr.addEventListener('click', () => { trendBuf = []; drawTrend(); });
+    trendCv = h('canvas', { class: 'trcv' });
+    const top = h('div', { class: 'trtop' }, h('label', null, fr, ' Freeze'), clr, h('span', { style: 'color:#666' }, 'Last 30 s of the controller tags, sampled every 50 ms. ' + (running ? '' : 'Go Online to record.')));
+    setTimeout(drawTrend, 0);
+    return h('div', { class: 'trend' }, list, h('div', { class: 'trright' }, top, trendCv));
+  }
+  function drawTrend() {
+    const cv = trendCv;
+    if (!cv || !cv.isConnected) return;
+    const dpr = window.devicePixelRatio || 1;
+    const W = cv.clientWidth, H = cv.clientHeight;
+    if (!W || !H) return;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+    const names = trendNames();
+    const LX = 96, span = 30000;
+    const tNow = trendBuf.length ? trendBuf[trendBuf.length - 1].t : 0;
+    const t0 = Math.max(0, tNow - span);
+    const X = (t) => LX + (W - LX - 6) * (t - t0) / span;
+    g.strokeStyle = '#E4E4E4'; g.lineWidth = 1; g.font = '10px Tahoma, sans-serif'; g.fillStyle = '#888';
+    for (let s = Math.ceil(t0 / 5000) * 5000; s <= tNow; s += 5000) { const x = X(s); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H - 12); g.stroke(); g.fillText((s / 1000).toFixed(0) + ' s', x - 8, H - 2); }
+    if (!names.length) { g.fillStyle = '#777'; g.fillText('Tick tags on the left to plot them.', LX + 10, 20); return; }
+    const lane = (H - 14) / names.length;
+    names.forEach((n, i) => {
+      const y0 = i * lane, col = TRC[i % TRC.length];
+      const d = defByName[n];
+      const isB = d && d.type === 'BOOL';
+      let lo = 0, hi = 1;
+      if (!isB) { lo = Infinity; hi = -Infinity; for (const s of trendBuf) { const v = s.v[n]; if (v < lo) lo = v; if (v > hi) hi = v; } if (!isFinite(lo)) { lo = 0; hi = 1; } if (hi - lo < 1e-9) { hi = lo + 1; } }
+      const Y = (v) => y0 + lane - 3 - (lane - 8) * (v - lo) / (hi - lo);
+      g.strokeStyle = '#EEE'; g.beginPath(); g.moveTo(0, y0 + lane); g.lineTo(W, y0 + lane); g.stroke();
+      g.fillStyle = col; g.font = 'bold 10px Tahoma, sans-serif';
+      g.fillText(n.length > 15 ? n.slice(0, 14) + '\u2026' : n, 3, y0 + Math.min(lane / 2 + 4, 13));
+      const last = trendBuf.length ? trendBuf[trendBuf.length - 1].v[n] : 0;
+      g.font = '10px Tahoma, sans-serif'; g.fillStyle = '#444';
+      if (lane > 22) g.fillText('= ' + (isB ? last : fmt(last, d ? d.type : 'DINT')) + (isB ? '' : '  [' + +lo.toFixed(1) + '..' + +hi.toFixed(1) + ']'), 3, y0 + Math.min(lane / 2 + 16, 25));
+      g.strokeStyle = col; g.lineWidth = 1.5; g.beginPath();
+      let first = true, py = 0;
+      for (const s of trendBuf) {
+        if (s.t < t0) continue;
+        const x = X(s.t), y = Y(s.v[n]);
+        if (first) { g.moveTo(x, y); first = false; } else { if (isB) g.lineTo(x, py); g.lineTo(x, y); }
+        py = y;
+      }
+      g.stroke();
+    });
+  }
+
+  // ---------- live updates for the mode panes ----------
+  let lastTrendDraw = 0;
+  function updateModeLive() {
+    if (isLad()) return;
+    if (plantView && env && env.plant && plantView.el.isConnected) plantView.update(env.plant.st, env.io);
+    for (const d of machDevs) {
+      if (!d._mw || !d._mw.isConnected) continue;
+      const v = env ? (env.raw[d.name] !== undefined ? env.raw[d.name] : (env.plantIn[d.name] || 0)) : 0;
+      if (d.kind === 'ain') { const t = String(Math.round(v)); if (d._mw.lastChild.textContent !== t) d._mw.lastChild.textContent = t; d._mw.classList.toggle('on', v > 0); }
+      else { const on = d.kind === 'sensNC' ? !v : !!v; d._mw.classList.toggle('on', !!v); const t = v ? 'ON' : 'OFF'; if (d._mw.lastChild.textContent !== t) d._mw.lastChild.textContent = t; void on; }
+    }
+    for (const m of modLeds) {
+      if (!m.row.isConnected) continue;
+      const v = !running || !env ? 0 : m.dir === 'in' ? env.term[m.d.name] : env.outTerm[m.d.name];
+      if (m.analog) { const t = running ? fmt(Number(v) || 0, m.d.type) : ''; if (m.led.textContent !== t) m.led.textContent = t; }
+      else m.led.classList.toggle('on', !!v);
+      const f = forces[m.d.name];
+      const ft = f !== undefined ? 'F' + (m.analog ? '=' + f : '') : '';
+      if (m.row.lastChild.textContent !== ft) m.row.lastChild.textContent = ft;
+      m.row.classList.toggle('forced', f !== undefined);
+    }
+    const now = performance.now();
+    if (trendCv && running && now - lastTrendDraw > 90) { lastTrendDraw = now; drawTrend(); }
+    if (hmiRT && running) hmiRT.update();
+  }
+
+  // ---------- HMI designer / runtime ----------
+  function hmiObj(id) { for (const sc of prog.hmi.screens) { const o = sc.objs.find((x) => x.id === id); if (o) return o; } return null; }
+  function hmiCurScreen() { return prog.hmi.screens.find((x) => x.name === hmiScreen) || prog.hmi.screens[0]; }
+  function hmiDescribe(doc) {
+    const out = [];
+    doc.screens.forEach((sc) => {
+      out.push('Display ' + sc.name + ':');
+      sc.objs.forEach((o) => {
+        const t = HM.T[o.type];
+        let s = '  ' + t.short;
+        if (o.caption && o.type !== 'msi') s += ' "' + o.caption + '"';
+        if (o.tag) s += '  tag ' + o.tag;
+        if (o.type === 'goto') s += '  opens ' + o.target;
+        if (o.type === 'ne' || o.type === 'bar') s += '  ' + o.min + '..' + o.max;
+        if (o.type === 'nd' && (Number(o.decimals) || o.units)) s += '  ' + o.decimals + ' dec ' + (o.units || '');
+        if (o.type === 'msi') s += '  ' + o.states;
+        if (o.type === 'ind') s += '  on ' + o.onColor + (o.onText ? ' "' + o.onText + '"' : '') + ' / off ' + o.offColor + (o.offText ? ' "' + o.offText + '"' : '');
+        if (o.type === 'mpb' || o.type === 'tpb') s += '  ' + o.color;
+        if (o.type === 'alm' && o.ackTag) s += '  ack ' + o.ackTag;
+        out.push(s);
+      });
+    });
+    return out.join('\n');
+  }
+  function renderHmiEditor() {
+    const doc = prog.hmi;
+    if (!doc.screens.find((x) => x.name === hmiScreen)) hmiScreen = doc.screens[0].name;
+    const getv = (t) => (running && sim ? Number(sim.get(t)) || 0 : 0);
+    const setv = (t, v) => { if (running && sim) sim.set(t, v); };
+    hmiRT = HM.render(doc, { h, design: !running, screen: hmiScreen, sel: hmiSel, get: getv, set: setv,
+      onSelect: (id) => {
+        if (hmiSel === id) return;
+        hmiSel = id;
+        const once = () => { document.removeEventListener('mouseup', once); setTimeout(renderLadder, 0); };
+        document.addEventListener('mouseup', once);
+      },
+      onChange: (id, patch) => { mutate(() => { Object.assign(hmiObj(id), patch); }); },
+      onProps: (id) => hmiProps(id),
+      onGoto: (n) => { if (doc.screens.find((x) => x.name === n)) openHmi(n); else flash('Display "' + n + '" does not exist.'); },
+      onEntry: (o) => hmiEntry(o),
+      onCtx: (ev, id) => popup(ev, [{ label: 'Properties...', act: () => hmiProps(id), dis: running }, { label: 'Duplicate', act: () => hmiDuplicate(id), dis: running }, { label: 'Bring to Front', act: () => hmiFront(id), dis: running }, '-', { label: 'Delete', sc: 'Del', act: () => hmiDelete(id), dis: running }]),
+    });
+    const head = h('div', { class: 'hmihead' }, h('b', null, (running ? 'Runtime' : 'Design') + ' - display "' + hmiScreen + '"'),
+      h('span', null, running ? 'Operate the display like a PanelView terminal. Go Offline to edit it.' : 'Click an HMI object in the toolbar palette to add it. Drag to move, drag the corner to resize, double-click or Enter for properties, Del to delete.'));
+    return h('div', { class: 'hmiwrap' }, head, h('div', { class: 'hmifit' }, h('div', { class: 'hmibezel' + (running ? ' rt' : '') }, hmiRT.el, h('div', { class: 'hmibrand' }, 'PanelTrainer 640'))));
+  }
+  // scale the HMI terminal so the whole display fits in the editor area
+  function fitHmi() {
+    const wrap = $('ladderWrap'), fit = wrap.querySelector('.hmifit');
+    if (!fit) return;
+    const bz = fit.firstChild;
+    bz.style.transform = '';
+    const top = fit.getBoundingClientRect().top - wrap.getBoundingClientRect().top;
+    const s = Math.max(0.5, Math.min(1, (wrap.clientHeight - top - 8) / bz.offsetHeight, (wrap.clientWidth - 30) / bz.offsetWidth));
+    bz.style.transform = s < 1 ? 'scale(' + s.toFixed(3) + ')' : '';
+    fit.style.width = Math.ceil(bz.offsetWidth * s) + 'px';
+    fit.style.height = Math.ceil(bz.offsetHeight * s) + 'px';
+  }
+  window.addEventListener('resize', () => { if (centerTab === 'hmi') fitHmi(); });
+  function renderHmiPalette(tabs, body) {
+    tabs.append(h('span', { class: 'tab on' }, 'HMI Objects'));
+    body.innerHTML = '';
+    HM.ORDER.forEach((k) => {
+      const t = HM.T[k];
+      const b = h('button', { type: 'button', class: 'ib struct', title: t.label + ' - click to add it to display ' + hmiScreen, disabled: running ? true : null }, t.short);
+      b.addEventListener('click', () => hmiAdd(k));
+      body.append(b);
+    });
+    body.append(h('span', { class: 'tb-sep' }));
+    const nd = h('button', { type: 'button', class: 'ib struct', title: 'Add another display', disabled: running ? true : null }, '+ Display');
+    nd.addEventListener('click', () => hmiScreenDialog());
+    body.append(nd);
+  }
+  function hmiAdd(type) {
+    if (running) { flash('Go offline to edit the HMI.'); return; }
+    let id = null;
+    mutate(() => {
+      const sc = hmiCurScreen();
+      const o = HM.newObj(prog.hmi, type, 0, 0);
+      let fx = 20, fy = 30, found = false;
+      for (let y = 30; y <= HM.SCREEN_H - o.h && !found; y += 10) for (let x = 20; x <= HM.SCREEN_W - o.w; x += 10) {
+        if (!sc.objs.some((p) => x < p.x + p.w + 6 && p.x < x + o.w + 6 && y < p.y + p.h + 6 && p.y < y + o.h + 6)) { fx = x; fy = y; found = true; break; }
+      }
+      o.x = fx; o.y = fy;
+      if (type === 'goto') { const other = prog.hmi.screens.find((x) => x.name !== sc.name); if (other) { o.target = other.name; o.caption = other.name; } }
+      sc.objs.push(o);
+      hmiSel = id = o.id;
+    });
+    if (id) setTimeout(() => hmiProps(id), 0);
+  }
+  function hmiDelete(id) { mutate(() => { prog.hmi.screens.forEach((sc) => { sc.objs = sc.objs.filter((o) => o.id !== id); }); hmiSel = null; }); }
+  function hmiDuplicate(id) {
+    mutate(() => {
+      const o = hmiObj(id); if (!o) return false;
+      const sc = prog.hmi.screens.find((x) => x.objs.includes(o));
+      const c = HM.clone(o);
+      c.id = Math.max(0, ...HM.allObjs(prog.hmi).map((x) => x.o.id)) + 1;
+      c.x = Math.min(HM.SCREEN_W - c.w, c.x + 15); c.y = Math.min(HM.SCREEN_H - c.h, c.y + 15);
+      sc.objs.push(c); hmiSel = c.id;
+    });
+  }
+  function hmiFront(id) { mutate(() => { const sc = prog.hmi.screens.find((x) => x.objs.some((o) => o.id === id)); const o = sc.objs.find((x) => x.id === id); sc.objs = sc.objs.filter((x) => x !== o).concat([o]); }); }
+  function hmiProps(id) {
+    if (running) return;
+    const o = hmiObj(id);
+    if (!o) return;
+    const t = HM.T[o.type];
+    const fields = {};
+    const tb = h('tbody');
+    t.props.forEach(([k, label, kind]) => {
+      let inp;
+      if (kind === 'color') inp = h('select', null, HM.COLOR_KEYS.map((c) => h('option', { value: c }, c)));
+      else if (kind === 'screen') inp = h('select', null, prog.hmi.screens.map((x) => h('option', { value: x.name }, x.name)));
+      else if (kind === 'states') inp = h('textarea', { rows: 3, style: 'width:300px', spellcheck: 'false' });
+      else inp = h('input', { type: kind === 'num' ? 'number' : 'text', step: kind === 'num' ? 'any' : null, style: 'width:220px', spellcheck: 'false', list: kind === 'tag' ? 'tagList' : null });
+      inp.value = o[k] === undefined ? '' : o[k];
+      inp.addEventListener('keydown', (e) => e.stopPropagation(), false);
+      fields[k] = inp;
+      tb.append(h('tr', null, h('td', { style: 'padding:2px 8px 2px 0' }, label), h('td', null, inp, kind === 'states' ? h('div', { style: 'color:#666' }, 'value=Text:colour separated by ;  e.g. 0=Stopped:gray;1=Running:green') : null)));
+    });
+    const err = h('div', { class: 'err' });
+    const first = t.props.find(([, , kind]) => kind === 'tag');
+    dialog({ title: t.label + ' Properties', width: 480,
+      body: h('div', null, h('table', null, tb), h('div', { style: 'color:#666;margin-top:6px' }, 'Position ' + o.x + ', ' + o.y + '   Size ' + o.w + ' x ' + o.h + '   Colours: ' + HM.COLOR_KEYS.join(', ')), err),
+      focus: fields[first ? first[0] : t.props[0][0]],
+      buttons: [{ label: 'OK', pri: true, act: () => {
+        const patch = {};
+        for (const [k, label, kind] of t.props) {
+          let v = fields[k].value;
+          if (kind === 'tag') {
+            v = v.trim();
+            if (v && !defByName[v.split('.')[0]]) { err.textContent = label + ': tag "' + v + '" does not exist in this controller.'; return false; }
+            if (!v && !/optional/.test(label)) { err.textContent = label + ': enter a tag.'; return false; }
+          }
+          if (kind === 'num') { if (v.trim() === '' || isNaN(Number(v))) { err.textContent = label + ': enter a number.'; return false; } v = Number(v); }
+          patch[k] = v;
+        }
+        mutate(() => { Object.assign(hmiObj(id), patch); });
+      } }, { label: 'Cancel' }] });
+  }
+  function hmiEntry(o) {
+    const inp = h('input', { type: 'text', style: 'width:180px;font-size:16px;text-align:right', spellcheck: 'false' });
+    inp.value = sim ? String(+Number(sim.get(o.tag)).toFixed(4)) : '0';
+    const err = h('div', { class: 'err' });
+    const pad = h('div', { class: 'keypad' });
+    ['7', '8', '9', '4', '5', '6', '1', '2', '3', '0', '.', '-', '\u232b', 'Clr'].forEach((k) => {
+      const b = h('button', { type: 'button', class: 'b' }, k);
+      b.addEventListener('click', () => { if (k === '\u232b') inp.value = inp.value.slice(0, -1); else if (k === 'Clr') inp.value = ''; else inp.value += k; inp.focus(); });
+      pad.append(b);
+    });
+    setTimeout(() => inp.select(), 10);
+    dialog({ title: 'Numeric Entry - ' + (o.caption || o.tag), body: h('div', null, h('div', { style: 'margin-bottom:4px' }, 'Enter a value from ' + o.min + ' to ' + o.max), inp, pad, err), focus: inp,
+      buttons: [{ label: 'Enter', pri: true, act: () => {
+        const v = Number(inp.value);
+        if (inp.value.trim() === '' || isNaN(v)) { err.textContent = 'Enter a number.'; return false; }
+        if (!HM.entryOk(o, v)) { err.textContent = 'Out of range: the value must be ' + o.min + ' to ' + o.max + '.'; return false; }
+        const d = defByName[o.tag.split('.')[0]];
+        if (running && sim) sim.set(o.tag, d && d.type === 'REAL' && o.tag.indexOf('.') < 0 ? v : Math.round(v));
+      } }, { label: 'Cancel' }] });
+  }
+  function hmiScreenDialog(old) {
+    if (running) return;
+    const inp = h('input', { type: 'text', style: 'width:200px', spellcheck: 'false' });
+    inp.value = old || '';
+    const err = h('div', { class: 'err' });
+    dialog({ title: old ? 'Rename Display' : 'New Display', body: h('div', null, 'Display name: ', inp, err), focus: inp,
+      buttons: [{ label: 'OK', pri: true, act: () => {
+        const n = inp.value.trim();
+        if (!/^[A-Za-z][A-Za-z0-9_ ]{0,19}$/.test(n)) { err.textContent = 'Use letters, digits, spaces or _ (max 20), starting with a letter.'; return false; }
+        if (n !== old && prog.hmi.screens.some((x) => x.name.toLowerCase() === n.toLowerCase())) { err.textContent = 'There is already a display with that name.'; return false; }
+        mutate(() => {
+          if (old) {
+            prog.hmi.screens.find((x) => x.name === old).name = n;
+            HM.allObjs(prog.hmi).forEach(({ o }) => { if (o.type === 'goto' && o.target === old) o.target = n; });
+          } else prog.hmi.screens.push({ name: n, objs: [] });
+          hmiScreen = n; centerTab = 'hmi'; hmiSel = null;
+        });
+        renderTabs(); renderPalette();
+      } }, { label: 'Cancel' }] });
+  }
+  function hmiDeleteScreen(n) {
+    confirmBox('Delete display', 'Delete HMI display "' + n + '" and all its objects? (You can Undo.)', () => {
+      mutate(() => { prog.hmi.screens = prog.hmi.screens.filter((x) => x.name !== n); if (hmiScreen === n) hmiScreen = prog.hmi.screens[0].name; });
+      renderTabs();
+    });
+  }
+
   // ---------- Palette ----------
   function renderPalette() {
     const tabs = $('palTabs');
     tabs.innerHTML = '';
+    if (centerTab === 'hmi' && prog && prog.hmi) { renderHmiPalette(tabs, $('palBody')); return; }
     CATS.forEach((c) => {
       const t = h('span', { class: 'tab' + (c === palCat ? ' on' : '') }, c);
       t.addEventListener('click', () => { palCat = c; renderPalette(); });
@@ -1419,6 +1936,7 @@
       { label: 'Back Up Progress to File...', act: backupProgress },
       { label: 'Restore Progress from File...', act: restoreProgress, dis: running },
     ].concat(desktop ? ['-', { label: 'Exit', act: () => { saveNow(); fetch('api/quit', { method: 'POST' }).catch(() => {}); setTimeout(() => window.close(), 200); } }] : [])],
+    ['Mode', MODES.map(([k, l, d]) => ({ label: l + ' (' + REG[k].list.length + ')  - ' + d, chk: mode() === k, act: () => setMode(k) })).concat(['-', { label: 'About the Modes...', act: showModesHelp }])],
     ['Edit', [
       { label: 'Undo', sc: 'Ctrl+Z', act: undo, dis: running || !undoStack.length },
       { label: 'Redo', sc: 'Ctrl+Y', act: redo, dis: running || !redoStack.length },
@@ -1440,7 +1958,12 @@
       { label: 'Watch', act: () => { bTabL = 'watch'; renderBottom(); } },
       { label: 'Errors', act: () => { bTabL = 'errors'; renderBottom(); } },
       { label: 'Grader Results', act: () => { bTabR = 'grader'; renderBottom(); } },
-    ]],
+    ].concat(isLad() ? [] : ['-',
+      { label: 'Machine View', act: () => { bTabL = 'machine'; renderBottom(); }, dis: !ex.plant },
+      { label: 'I/O Modules', act: () => { bTabL = 'modules'; renderBottom(); } },
+      { label: 'Trend', act: () => { bTabL = 'trend'; renderBottom(); } },
+      { label: 'HMI Displays', act: () => openHmi(hmiScreen), dis: !prog.hmi },
+    ])],
     ['Search', [
       { label: 'Find...', sc: 'Ctrl+F', act: () => { searchResult = null; bTabR = 'search'; renderBottom(); } },
       { label: 'Cross Reference Selected Tag', act: () => { const e = sel && sel.type === 'elem' ? sel.arr[sel.idx] : null; if (e && e.t === 'i' && e.args[0]) doSearch(e.args[0].split('.')[0]); } },
@@ -1455,7 +1978,10 @@
       { label: 'Download', act: () => goOnline(true) },
       { label: 'Program Mode', act: goOffline, dis: !running },
       { label: 'Run Mode', act: () => goOnline(false), dis: running },
-    ]],
+    ].concat(isLad() ? [] : ['-',
+      { label: 'Forces: Enable All I/O Forces', chk: forcesOn, act: () => { forcesOn = !forcesOn; if (env) env.forcesOn = forcesOn; updateStatus(); renderBottom(); } },
+      { label: 'Forces: Remove All', act: removeAllForces, dis: !Object.keys(forces).length },
+    ])],
     ['Tools', [
       { label: 'Instruction Help', sc: 'F1', act: () => showHelp(sel && sel.type === 'elem' && sel.arr[sel.idx].t === 'i' ? sel.arr[sel.idx].op : null) },
       { label: 'Reset All Progress...', act: resetAll },
@@ -1467,8 +1993,8 @@
       { label: 'Next Unsolved Exercise', act: nextUnsolved },
       '-',
       { label: 'Unlock All Levels', chk: S.unlockAll, act: () => { S.unlockAll = !S.unlockAll; saveSoon(); renderExTree(); } },
-      { label: 'Tags Already Created', chk: !S.manualTags, act: () => setManual(false) },
-      { label: 'Create Tags Myself (Studio 5000 style)', chk: !!S.manualTags, act: () => setManual(true) },
+      { label: 'Tags Already Created', chk: !S.manualTags, act: () => setManual(false), dis: !isLad() },
+      { label: 'Create Tags Myself (Studio 5000 style)', chk: !!S.manualTags, act: () => setManual(true), dis: !isLad() },
       { label: 'Reset This Exercise', act: resetExercise },
     ]],
     ['Window', [
@@ -1480,7 +2006,7 @@
       { label: 'Instruction Help', sc: 'F1', act: () => showHelp() },
       { label: 'Keyboard Shortcuts', act: showKeys },
       '-',
-      { label: 'About LadderLab', act: () => msgBox('About LadderLab', 'LadderLab Logix Trainer\n300 ladder logic exercises in 12 levels, with a Logix-style editor and a simulated controller.\nNot affiliated with Rockwell Automation. Studio 5000 and Logix are trademarks of their owners.') },
+      { label: 'About LadderLab', act: () => msgBox('About LadderLab', 'LadderLab Logix Trainer\n' + MODES.map(([k, l]) => l + ': ' + REG[k].list.length + ' exercises in ' + REG[k].levels.length + ' levels').join('\n') + '\nA Logix-style editor, a simulated controller, virtual machines and an HMI designer.\nNot affiliated with Rockwell Automation. Studio 5000 and Logix are trademarks of their owners.') },
     ]],
   ];
   function renderMenubar() {
@@ -1537,14 +2063,14 @@
   function resetExercise() {
     confirmBox('Reset exercise', 'Replace your program for ' + ex.id + ' with the starting program? (You can Undo.)', () => {
       const st = starterProgram(ex);
-      mutate(() => { prog.routines = st.routines; prog.order = st.order; prog.userTags = []; curRoutine = 'MainRoutine'; ensureRungs(); sel = null; });
+      mutate(() => { prog.routines = st.routines; prog.order = st.order; prog.userTags = []; curRoutine = 'MainRoutine'; ensureRungs(); sel = null; if (ex.hmiSolution) { prog.hmi = HM.clone(ex.hmiStarter || HM.newDoc()); hmiScreen = 'Main'; hmiSel = null; } });
       renderTabs();
     });
   }
   function resetAll() {
-    confirmBox('Reset all progress', 'Erase ALL progress and saved programs for every exercise? This cannot be undone.', () => {
-      S.progress = {}; S.programs = {}; S.hints = {}; S.solShown = {};
-      loadExercise('1.1', { fresh: true });
+    confirmBox('Reset all progress', 'Erase ALL progress and saved programs for every exercise in every mode? This cannot be undone.', () => {
+      S.progress = {}; S.programs = {}; S.hints = {}; S.solShown = {}; S.curBy = {}; S.cur = '1.1';
+      loadExercise(EXR.list[0].id, { fresh: true });
       saveNow();
     });
   }
@@ -1597,7 +2123,10 @@
         confirmBox('Restore progress', 'Replace your current progress with the backup (' + Object.keys(o.progress).filter((k) => o.progress[k].passed).length + ' exercises passed)?', () => {
           ex = null; prog = null;
           S = Object.assign({ progress: {}, programs: {}, cur: '1.1', unlockAll: false, hints: {}, solShown: {} }, o);
-          loadExercise(byId[S.cur] ? S.cur : '1.1');
+          EXR = REG[mode()];
+          openLevels.clear();
+          loadExercise(startId());
+          applySplitForMode();
           saveNow();
           flash('Progress restored.');
         });
@@ -1621,6 +2150,7 @@
       h('p', null, h('b', null, '3. Test it'), ': press Go Online (F5). Operate the push buttons, switches and sensors in the I/O Simulator; true instructions turn green. Go Offline to edit again.'),
       h('p', null, h('b', null, '4. Submit'), ' (F8): the grader runs automatic tests. Pass to tick the exercise off. Pass 80% of a level to unlock the next one.'),
       h('p', null, 'Stuck? Hints reveal one step at a time. Show Solution is there too, but the exercise then counts as "assisted".'),
+      h('p', null, h('b', null, 'More modes: '), 'the Mode menu (or the Mode box on the toolbar) switches between Ladder Logic, Virtual Machines (the exercises again on animated machines), Troubleshooting (find faults with module LEDs, forces and trends) and HMI Programming (build operator screens). Each mode keeps its own progress.'),
       desktop ? null : h('p', null, h('b', null, 'Saving: '), 'your progress is saved in this browser on this computer. Use File > Back Up Progress to keep a copy or move it to another computer.')));
   }
 
@@ -1629,6 +2159,10 @@
     $('stMode').textContent = running ? 'Rem Run' : 'Rem Prog';
     $('stMode').style.color = running ? '#007000' : '#000';
     $('stEdits').textContent = edits ? 'Edits' : 'No Edits';
+    const nf = Object.keys(forces).length;
+    $('stForces').textContent = nf ? (forcesOn ? 'Forces On' : 'Forces Disabled') : 'No Forces';
+    $('stForces').className = nf ? (forcesOn ? 'forces on' : 'forces dis') : 'forces';
+    $('modeSel').value = mode();
     $('ledRun').className = 'led' + (running ? ' g' : '');
     $('ledIO').className = 'led' + (running ? ' g' : '');
     $('ledFault').className = 'led' + (sim && sim.fault ? ' r' : '');
@@ -1641,9 +2175,9 @@
     $('btnNew').disabled = running;
     $('sbMode').textContent = running ? 'Online - Remote Run' : 'Offline - Program';
     const rs = prog.routines[curRoutine] || [];
-    $('sbRung').textContent = centerTab === 'tags' ? 'Controller Tags' : (sel ? 'Rung ' + sel.ri + ' of ' + rs.length : rs.length + ' rung(s)') + ' - ' + curRoutine;
+    $('sbRung').textContent = centerTab === 'tags' ? 'Controller Tags' : centerTab === 'hmi' ? 'HMI display ' + hmiScreen + (running ? ' (runtime)' : ' (design)') : (sel ? 'Rung ' + sel.ri + ' of ' + rs.length : rs.length + ' rung(s)') + ' - ' + curRoutine;
     $('sbProg').textContent = totalPassed() + ' / ' + EXR.list.length + ' passed';
-    $('capTitle').textContent = 'LadderLab Logix Trainer - TRAINER_CTRL [' + curRoutine + ' - Ex ' + ex.id + ' ' + ex.title + ']';
+    $('capTitle').textContent = 'LadderLab Logix Trainer - ' + (isLad() ? '' : modeName() + ' - ') + 'TRAINER_CTRL [' + (centerTab === 'hmi' ? 'HMI ' + hmiScreen : curRoutine) + ' - Ex ' + ex.id + ' ' + ex.title + ']';
     document.title = 'LadderLab - Ex ' + ex.id + ' ' + ex.title;
     $('capRight').textContent = running ? 'RUN' : 'PROG';
   }
@@ -1678,6 +2212,12 @@
     if (ev.ctrlKey && (k === 'f' || k === 'F')) { ev.preventDefault(); searchResult = null; bTabR = 'search'; renderBottom(); return; }
     if (ev.ctrlKey && k === 'ArrowRight') { ev.preventDefault(); gotoIdx(EXR.list.indexOf(ex) + 1); return; }
     if (ev.ctrlKey && k === 'ArrowLeft') { ev.preventDefault(); gotoIdx(EXR.list.indexOf(ex) - 1); return; }
+    if (centerTab === 'hmi') {
+      if ((k === 'Delete' || k === 'Backspace') && hmiSel && !running) { ev.preventDefault(); hmiDelete(hmiSel); }
+      if (k === 'Enter' && hmiSel && !running) { ev.preventDefault(); hmiProps(hmiSel); }
+      if (k === 'Escape') { closeMenus(); hmiSel = null; renderLadder(); }
+      return;
+    }
     if (centerTab !== 'routine') return;
     if (k === 'Delete' || k === 'Backspace') { ev.preventDefault(); deleteSel(); return; }
     if (k === 'Enter' && sel) {
@@ -1715,12 +2255,12 @@
   (function () {
     const sp = $('splitter'), bp = $('bottomPane');
     const apply = (hgt) => { bp.style.height = Math.max(90, Math.min(window.innerHeight - 320, hgt)) + 'px'; };
-    if (S.ui && S.ui.bottomH) apply(S.ui.bottomH);
+
     sp.addEventListener('mousedown', (ev) => {
       ev.preventDefault();
       const y0 = ev.clientY, h0 = bp.offsetHeight;
       const mv = (e) => apply(h0 - (e.clientY - y0));
-      const up = () => { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); S.ui = Object.assign({}, S.ui, { bottomH: bp.offsetHeight }); saveSoon(); };
+      const up = () => { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); S.ui = Object.assign({}, S.ui, { [isLad() ? 'bottomH' : 'bottomH2']: bp.offsetHeight }); saveSoon(); if (bTabL === 'trend') renderBottom(); if (centerTab === 'hmi') fitHmi(); };
       document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
     });
     window.LLApp_applySplit = apply;
@@ -1730,12 +2270,15 @@
   setInterval(() => { if (dirty) saveNow(); }, 15000);
 
   // expose for testing
-  window.LLApp = { get state() { return S; }, loadExercise, submit, goOnline, goOffline, get prog() { return prog; }, get sim() { return sim; } };
+  window.LLApp = { get state() { return S; }, loadExercise, submit, goOnline, goOffline, setMode, get prog() { return prog; }, get sim() { return sim; }, get env() { return env; }, get ex() { return ex; }, pick: (i) => { tsPick[ex.id] = i; } };
+  $('modeSel').innerHTML = '';
+  MODES.forEach(([k, l]) => $('modeSel').append(h('option', { value: k }, l)));
+  $('modeSel').addEventListener('change', () => setMode($('modeSel').value));
 
   loadState().then(() => {
-    if (S.ui && S.ui.bottomH && window.LLApp_applySplit) window.LLApp_applySplit(S.ui.bottomH);
-    const first = byId[S.cur] ? S.cur : '1.1';
-    loadExercise(first);
+    EXR = REG[mode()];
+    applySplitForMode();
+    loadExercise(startId());
     if (!Object.keys(S.progress).length && !S.seenHelp) { S.seenHelp = true; setTimeout(showHowTo, 300); }
   });
 })();

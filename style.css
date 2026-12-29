@@ -263,3 +263,89 @@ textarea { font-family: 'Courier New', monospace; }
 .dev.unmapped { opacity: .45; }
 .dev.unmapped > :first-child { pointer-events: none; }
 .dlg select:disabled { color: #777; background: #F4F3EE; }
+
+/* ===== Trainer modes ===== */
+#modeSel { padding: 1px 2px; font-weight: bold; color: #0A246A; }
+.forces.on { background: #F0C000; padding: 0 3px; font-weight: bold; }
+.forces.dis { color: #A06000; }
+.tab-gap { width: 10px; display: inline-block; }
+.tab.hmitab { color: #0A246A; }
+.based { background: #EEF4FF; border: 1px solid #A8C0E8; padding: 3px 6px; margin: 4px 0; color: #0A246A; }
+.diag .dopt { display: flex; gap: 5px; align-items: flex-start; padding: 2px 0; line-height: 1.35; cursor: pointer; }
+.diag .dopt input { margin-top: 2px; flex: none; }
+.explain { margin-top: 6px; padding: 4px 6px; background: #F0FFF0; border: 1px solid #9C9; line-height: 1.4; }
+ul.req { margin: 2px 0 4px; padding-left: 18px; line-height: 1.45; }
+
+/* machine view */
+.machine { display: flex; gap: 6px; padding: 4px; height: 100%; min-height: 0; }
+.mview { flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.plantsvg { width: 100%; flex: 1; min-height: 110px; display: block; border: 1px solid #BBB; background: #EEF3F8; }
+.macts { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; padding-top: 3px; flex: none; }
+.opanel { flex: 0 0 auto; max-width: 196px; overflow: auto; align-self: flex-start; max-height: 100%; }
+.sensor.mach { cursor: default; background: linear-gradient(#E8E4D0, #C8C0A0); }
+.mtag { font: bold 8px Tahoma; color: #806000; letter-spacing: .5px; }
+
+/* I/O modules */
+.mods { display: flex; gap: 6px; padding: 4px; align-items: flex-start; flex-wrap: wrap; }
+.mod { width: 170px; border: 1px solid #555; background: #2A2A2A; color: #EEE; border-radius: 2px; padding-bottom: 3px; }
+.mod .mh { background: #444; font-weight: bold; padding: 2px 5px; }
+.mod .msub { font-size: 9px; color: #BBB; padding: 0 5px 2px; border-bottom: 1px solid #555; }
+.mpt { display: flex; align-items: center; gap: 5px; padding: 0 5px; height: 14px; font-size: 10px; cursor: context-menu; }
+.mpt.unused { color: #777; cursor: default; }
+.mpt .mn { width: 14px; text-align: right; color: #AAA; }
+.mpt .mled { width: 9px; height: 9px; border-radius: 1px; background: #3A3A3A; border: 1px solid #111; flex: none; }
+.mpt .mled.on { background: #FFC020; box-shadow: 0 0 4px #FFC020; }
+.mod.an .mpt .mled { width: 44px; height: 11px; background: #111; color: #6F6; font: 9px 'Courier New', monospace; text-align: right; padding-right: 2px; line-height: 10px; }
+.mpt .mt { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: 'Courier New', monospace; }
+.mpt .mf { color: #000; background: transparent; font-weight: bold; min-width: 10px; }
+.mpt.forced .mf { background: #F0C000; padding: 0 2px; }
+.mpt:not(.unused):hover { background: #3A4A6A; }
+
+/* trend */
+.trend { display: flex; height: 100%; min-height: 0; }
+.trlist { width: 150px; flex: none; overflow: auto; border-right: 1px solid #DDD; padding: 2px; }
+.trl { display: flex; align-items: center; gap: 3px; white-space: nowrap; font: 10px 'Courier New', monospace; }
+.trl .sw { width: 10px; height: 3px; display: inline-block; }
+.trright { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.trtop { display: flex; gap: 6px; align-items: center; padding: 2px 4px; border-bottom: 1px solid #EEE; flex: none; }
+.trcv { flex: 1; width: 100%; min-height: 60px; display: block; }
+
+/* HMI designer / runtime */
+.hmiwrap { padding: 8px 12px; }
+.hmihead { display: flex; gap: 10px; align-items: baseline; margin-bottom: 6px; color: #333; flex-wrap: wrap; }
+.hmibezel { display: inline-block; background: linear-gradient(#5A5E66, #3C3F45); padding: 14px 14px 6px; border-radius: 8px; box-shadow: 2px 3px 6px rgba(0,0,0,.35); }
+.hmibezel.rt { background: linear-gradient(#2E5A2E, #1E3A1E); }
+.hmibrand { color: #CCC; font: bold 9px Tahoma; text-align: right; padding-top: 3px; letter-spacing: 1px; }
+.hmiscreen { position: relative; background: #C8D0D8; overflow: hidden; border: 2px inset #889; font: 12px Arial, sans-serif; }
+.hmiscreen.design { background-color: #D0D8E0; background-image: linear-gradient(rgba(0,0,0,.06) 1px, transparent 1px), linear-gradient(90deg, rgba(0,0,0,.06) 1px, transparent 1px); background-size: 10px 10px; }
+.hmititle { position: absolute; left: 0; right: 0; top: 0; height: 20px; background: #24456E; color: #fff; font: bold 11px Arial; padding: 3px 6px; }
+.ho { position: absolute; display: flex; align-items: center; justify-content: center; text-align: center; border: 1px solid #333; border-radius: 3px; overflow: hidden; font-weight: bold; color: #000; line-height: 1.1; }
+.hmiscreen.design .ho { cursor: move; }
+.ho.sel { outline: 2px dashed #0050FF; outline-offset: 1px; }
+.ho .rsz { position: absolute; right: 0; bottom: 0; width: 9px; height: 9px; background: #0050FF; cursor: nwse-resize; }
+.ho-mpb, .ho-tpb, .ho-goto { box-shadow: inset -2px -2px 0 rgba(0,0,0,.3), inset 2px 2px 0 rgba(255,255,255,.6); }
+.hmiscreen.runtime .ho-mpb, .hmiscreen.runtime .ho-tpb, .hmiscreen.runtime .ho-goto, .hmiscreen.runtime .ho-ne { cursor: pointer; }
+.ho.down { box-shadow: inset 2px 2px 0 rgba(0,0,0,.35); filter: brightness(.85); }
+.ho-goto { background: #D4D0C8; font-weight: normal; }
+.ho-goto::after { content: ' \25b8'; }
+.ho-ind, .ho-msi { border-radius: 4px; }
+.ho-nd, .ho-ne { flex-direction: column; background: #fff; align-items: stretch; padding: 1px 4px; }
+.ho .hl { font-size: 10px; font-weight: normal; color: #333; text-align: left; }
+.ho .hv { font: bold 15px 'Courier New', monospace; text-align: right; }
+.ho-ne { background: #FFFFE0; border-style: solid; border-color: #335; }
+.ho .hv.ent { color: #003; }
+.ho-bar { flex-direction: column; justify-content: flex-end; background: #fff; padding: 0; }
+.ho-bar .bfill { width: 100%; }
+.ho-bar .bl { position: absolute; top: 1px; left: 0; right: 0; font-size: 9px; font-weight: normal; text-align: center; }
+.ho-txt { border: none; background: transparent; justify-content: flex-start; color: #102040; }
+.hmiscreen.design .ho-txt { border: 1px dotted #889; }
+.ho-alm { justify-content: space-between; padding: 0 6px; background: #E8E8E8; color: #666; font-weight: normal; }
+.ho-alm.on { background: #E02020; color: #fff; font-weight: bold; animation: almflash 1s steps(1) infinite; }
+.hmiscreen.design .ho-alm.on { animation: none; }
+@keyframes almflash { 50% { background: #FFE000; color: #000; } }
+.ho-alm .ack { background: #F0F0F0; color: #000; border: 1px solid #555; border-radius: 2px; padding: 1px 6px; cursor: pointer; font-weight: bold; }
+.keypad { display: grid; grid-template-columns: repeat(3, 56px); gap: 3px; margin-top: 6px; }
+.keypad .b { font-size: 14px; padding: 5px 0; }
+.bottom.wide > .tpane:first-child { flex: 3 !important; }
+.hmifit { overflow: visible; }
+.hmifit > .hmibezel { transform-origin: 0 0; }

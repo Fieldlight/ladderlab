@@ -18,7 +18,7 @@
 
   <div class="toolbar">
     <div class="status-box" id="statusBox" title="Click to switch between Program and Run mode">
-      <div class="st1"><span id="stMode" style="font-weight:bold">Rem Prog</span><span>No Forces</span><span id="stEdits">No Edits</span></div>
+      <div class="st1"><span id="stMode" style="font-weight:bold">Rem Prog</span><span id="stForces" class="forces">No Forces</span><span id="stEdits">No Edits</span></div>
       <div class="st2">
         <span><span class="led" id="ledRun"></span>Run</span><span><span class="led g" id="ledOk"></span>OK</span>
         <span><span class="led" id="ledIO"></span>I/O</span><span><span class="led" id="ledFault"></span>Fault</span>
@@ -37,7 +37,8 @@
         <button type="button" class="b pri" id="btnSubmit" title="Run the automatic tests for this exercise (F8)">Submit to Grader</button>
       </div>
       <div class="tb-row">
-        <span>Path:</span><span class="path">SimulatedChassis\Backplane\0</span>
+        <span>Mode:</span><select id="modeSel" title="Trainer mode (also in the Mode menu)"></select>
+        <span style="margin-left:6px">Path:</span><span class="path">SimulatedChassis\Backplane\0</span>
         <span style="margin-left:8px">Scan:</span><span class="path" style="min-width:60px">10 ms</span>
       </div>
     </div>
@@ -100,6 +101,12 @@
 <script src="ex_l9_10.js"></script>
 <script src="ex_l11.js"></script>
 <script src="ex_l12.js"></script>
+<script src="plants.js"></script>
+<script src="modes.js"></script>
+<script src="hmi.js"></script>
+<script src="ex_vm.js"></script>
+<script src="ex_ts.js"></script>
+<script src="ex_hmi.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

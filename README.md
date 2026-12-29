@@ -1,6 +1,10 @@
 # LadderLab Logix Trainer (web version)
 
-A Logix-style ladder logic editor and simulator with 300 graded exercises.
+A Logix-style ladder logic editor and simulator with four trainer modes (switch them with the Mode menu):
+- Ladder Logic: 300 graded exercises in 12 levels
+- Virtual Machines: 37 exercises on animated machines (conveyor, tank, cylinders, door, traffic lights, oven, elevator)
+- Troubleshooting: 28 fault-finding exercises with I/O module LEDs, forces and trends
+- HMI Programming: 20 exercises building PanelView-style operator screens
 It is a static website: plain HTML, CSS and JavaScript, with no server code and no build step.
 Progress is saved in the visitor's browser (localStorage). File > Back Up Progress downloads a copy.
 

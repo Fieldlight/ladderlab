@@ -512,7 +512,9 @@
     return pressed ? 1 : 0;
   }
 
-  function runTests(routines, ex, userTags, dt) {
+  // opts.env(defs) may return a field environment (virtual machine, wiring faults, HMI) that sits
+  // between the test script and the controller. Without it the tests drive the tags directly.
+  function runTests(routines, ex, userTags, dt, opts) {
     dt = dt || 10;
     const defs = buildTagDefs(ex, userTags);
     const byName = {};
@@ -524,30 +526,39 @@
     if (errs.length) return { verifyErrors: errs, results: [] };
     for (const test of ex.tests) {
       const sim = new Sim(cloneRoutines(routines), defs);
+      const env = opts && opts.env ? opts.env(defs) : null;
       let pass = true, msg = '';
-      const run = (ms) => { const n = Math.max(1, Math.round(ms / dt)); for (let k = 0; k < n; k++) sim.scan(dt); };
+      const run = (ms) => {
+        const n = Math.max(1, Math.round(ms / dt));
+        for (let k = 0; k < n; k++) { if (env) env.pre(sim, dt); sim.scan(dt); if (env) env.post(sim, dt); if (sim.fault) return; }
+      };
+      const wr = (n, v) => { if (env && env.isField(n)) env.setField(n, v); else sim.set(n, v); };
       run(dt);
       const steps = test.script.split(';').map((x) => x.trim()).filter(Boolean);
       for (const st of steps) {
         const [cmd, ...rest] = st.split(/\s+/);
         const arg = rest.join(' ');
         if (cmd === 'wait') run(Number(arg));
-        else if (cmd === 'press') sim.set(arg, pressVal(byName[arg], true));
-        else if (cmd === 'release') sim.set(arg, pressVal(byName[arg], false));
-        else if (cmd === 'tap') { sim.set(arg, pressVal(byName[arg], true)); run(100); sim.set(arg, pressVal(byName[arg], false)); run(100); }
+        else if (cmd === 'press') wr(arg, pressVal(byName[arg], true));
+        else if (cmd === 'release') wr(arg, pressVal(byName[arg], false));
+        else if (cmd === 'tap') { wr(arg, pressVal(byName[arg], true)); run(100); wr(arg, pressVal(byName[arg], false)); run(100); }
         else if (cmd === 'pulse') {
           const [nm, cnt] = rest; const n = Number(cnt || 1);
-          for (let k = 0; k < n; k++) { sim.set(nm, pressVal(byName[nm], true)); run(60); sim.set(nm, pressVal(byName[nm], false)); run(60); }
+          for (let k = 0; k < n; k++) { wr(nm, pressVal(byName[nm], true)); run(60); wr(nm, pressVal(byName[nm], false)); run(60); }
         }
-        else if (cmd === 'on') sim.set(arg, 1);
-        else if (cmd === 'off') sim.set(arg, 0);
-        else if (cmd === 'set') { const [n, v] = arg.split('='); sim.set(n.trim(), Number(v)); }
+        else if (cmd === 'on') wr(arg, 1);
+        else if (cmd === 'off') wr(arg, 0);
+        else if (cmd === 'set') { const [n, v] = arg.split('='); wr(n.trim(), Number(v)); }
+        else if (env && env.cmd && cmd !== 'expect') {
+          const r = env.cmd(cmd, arg, { sim, run, wr });
+          if (r !== true) { pass = false; msg = typeof r === 'string' ? r : 'bad test step ' + st; break; }
+        }
         else if (cmd === 'expect') {
           const m = /^(\S+?)\s*(>=|<=|!=|=|>|<|~)\s*(\S+)$/.exec(arg);
           if (!m) { pass = false; msg = 'bad test step ' + st; break; }
           const [, n, opr, vs] = m;
           const v = Number(vs);
-          const got = sim.get(n);
+          const got = env && env.owns(n) ? env.get(n) : sim.get(n);
           let ok;
           if (got === undefined) ok = false;
           else if (opr === '=') ok = got === v || Math.abs(got - v) < 1e-6;
