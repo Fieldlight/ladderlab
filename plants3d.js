@@ -1302,6 +1302,7 @@
   }
 
   const BUILD = { conveyor, tank, pneumatic, door, traffic, oven, elevator };
+  M.kit = { baseView, mesh, mat, textSprite };
   M.view = function (pl) { return BUILD[M.typeOf(pl)](pl); };
   M.typeOf = (pl) => Object.keys(G.LLPlants.P).find((k) => G.LLPlants.P[k] === pl.T);
   G.LLPlants3D = M;

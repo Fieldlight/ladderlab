@@ -3,7 +3,7 @@
   'use strict';
   const LL = window.LL, LLX = window.LLX;
   const REG = { ladder: LLX, vm: window.LLREG.vm, ts: window.LLREG.ts, hmi: window.LLREG.hmi };
-  const MODES = [['ladder', 'Ladder Logic', 'Ladder Logic exercises'], ['vm', 'Virtual Machines', 'Program real (virtual) machines'], ['ts', 'Troubleshooting', 'Find faults on working systems'], ['hmi', 'HMI Programming', 'Build operator screens']];
+  const MODES = [['ladder', 'Ladder Logic', 'Ladder Logic exercises'], ['vm', 'Virtual Machines', 'Program real (virtual) machines'], ['ts', 'Troubleshooting', 'Find faults on working systems'], ['hmi', 'HMI Programming', 'Build operator screens'], ['robot', 'Robot Programming', 'Program a 6-axis robot arm (FANUC-style TP / KUKA-style KRL)']];
   const HM = window.LLHMI, ENV = window.LLEnv;
   let EXR = LLX;
   const I = LL.I;
@@ -92,6 +92,11 @@
   let trendBuf = [], trendSel = {}, trendFreeze = false, trendTick = 0;
   const tsPick = {};
   function mode() { return S.mode && REG[S.mode] ? S.mode : 'ladder'; }
+  const RBX = () => window.LLRobotEx;
+  const RUI = () => window.LLRobotUI;
+  function cntOf(k) { return k === 'robot' ? (RBX() ? RBX().list.length : 0) : REG[k].list.length; }
+  function lvlsOf(k) { return k === 'robot' ? (RBX() ? RBX().levels.length : 0) : REG[k].levels.length; }
+  function curMode() { return S.robotOn ? 'robot' : mode(); }
   function isLad() { return mode() === 'ladder'; }
   function modeName(m) { return (MODES.find((x) => x[0] === (m || mode())) || MODES[0])[1]; }
 
@@ -1475,6 +1480,7 @@
     ladder: ['Ladder Logic', 'The original LadderLab course: 300 exercises in 12 levels. Inputs are operated by hand in the I/O Simulator. Your progress here is kept separately from the other modes.'],
     vm: ['Virtual Machines', 'The Ladder Logic exercises again, but now your program runs a machine: a conveyor, a tank, pneumatic cylinders, a door, traffic lights, an oven and an elevator. The machine operates its own sensors - photo-eyes see boxes, level switches see liquid, limit switches see the door - so your logic has to cope with real timing. Watch it in the Machine View tab (bottom pane) and use the machine buttons to add boxes, cause jams and so on. The grader runs your program against the same machine model. Each brief says which Ladder exercise it is based on.'],
     ts: ['Troubleshooting', 'Working systems with a hidden fault. Decide whether the problem is in the field (sensor, wiring, output device) or in the program. Your tools: the I/O Modules tab (module LEDs show what reaches the terminals), Watch, Trend (signal history) and I/O forces (right-click a module point). Diagnose exercises: choose the cause in the brief and Submit Diagnosis. Fix exercises: find the program bug, correct it and submit to the grader.'],
+    robot: ['Robot Programming', 'Program a 6-axis industrial robot arm in a 3D cell: jog it with the teach pendant, teach points, write motion and gripper programs, use I/O, registers, loops, palletizing, user and tool frames, and talk to a PLC and machines. Every exercise can be done in a FANUC-style teach pendant language (TP) or a KUKA-style KRL (Language box). The arm is a generic robot - its dimensions, axis zero positions and limits are not those of a real model - and the languages are simplified teaching subsets, not the makers\' software.'],
     hmi: ['HMI Programming', 'Build operator screens (PanelView style) for PLC programs. The HMI display tabs (\u25a3 Main) sit next to the routine tabs; while a display is open the toolbar palette shows HMI objects. Offline you design the display: drag objects, double-click for properties. Online the display runs: press your buttons, type into entries and watch the indicators. The grader presses your HMI buttons and checks what your indicators show.'],
   };
   function showModeIntro(m) {
@@ -1482,9 +1488,34 @@
     msgBox(t + ' mode', h('div', { style: 'max-width:520px;line-height:1.5' }, h('p', null, txt), h('p', { style: 'color:#555' }, 'Switch modes with the Mode menu or the Mode box on the toolbar. Each mode remembers its own exercise and progress.')));
   }
   function showModesHelp() {
-    msgBox('Trainer Modes', h('div', { style: 'max-width:560px;line-height:1.45' }, MODES.map(([k]) => h('p', null, h('b', null, MODE_INTRO[k][0] + ' (' + REG[k].list.length + ' exercises): '), MODE_INTRO[k][1]))));
+    msgBox('Trainer Modes', h('div', { style: 'max-width:560px;line-height:1.45' }, MODES.map(([k]) => h('p', null, h('b', null, MODE_INTRO[k][0] + ' (' + cntOf(k) + ' exercises): '), MODE_INTRO[k][1]))));
+  }
+  function robotCtx() {
+    return { state: () => S, h, saveSoon, saveNow, msgBox, dialog, confirmBox, flash, setMode, renderMenubar, modes: () => MODES.map(([k, l]) => [k, l]) };
+  }
+  function enterRobot() {
+    if (!RUI()) { msgBox('Robot Programming', 'The robot mode files are missing.'); return; }
+    if (running) goOffline();
+    storeProgram();
+    closeMenus();
+    S.robotOn = true;
+    RUI().enter(robotCtx());
+    renderMenubar();
+    saveSoon();
+    S.seenModes = S.seenModes || {};
+    if (!S.seenModes.robot) { S.seenModes.robot = true; showModeIntro('robot'); }
+  }
+  function leaveRobot() {
+    if (RUI() && RUI().active) RUI().leave();
+    S.robotOn = false;
   }
   function setMode(m) {
+    if (m === 'robot') { if (!S.robotOn || !RUI().active) enterRobot(); return; }
+    if (S.robotOn) {
+      leaveRobot();
+      saveSoon();
+      if (m === mode()) { renderAll(); applySplitForMode(); flash('Mode: ' + modeName(m)); return; }
+    }
     if (!REG[m] || m === mode()) { updateStatus(); return; }
     if (running) goOffline();
     storeProgram();
@@ -1962,7 +1993,13 @@
 
   // ---------- Menus ----------
   function closeMenus() { document.querySelectorAll('.menu').forEach((m) => m.remove()); document.querySelectorAll('.menubar .mi.open').forEach((m) => m.classList.remove('open')); }
-  const MENUS = () => [
+  const MODE_MENU = () => ['Mode', MODES.map(([k, l, d]) => ({ label: l + ' (' + cntOf(k) + ')  - ' + d, chk: curMode() === k, act: () => setMode(k) })).concat(['-', { label: 'About the Modes...', act: showModesHelp }])];
+  const ABOUT = () => ({ label: 'About LadderLab', act: () => msgBox('About LadderLab', 'LadderLab Logix Trainer\n' + MODES.map(([k, l]) => l + ': ' + cntOf(k) + ' exercises in ' + lvlsOf(k) + ' levels').join('\n') + '\nA Logix-style editor, a simulated controller, virtual machines, an HMI designer and a robot cell.\n3D views use three.js (MIT licence, three.js authors).\nNot affiliated with Rockwell Automation, FANUC or KUKA. Studio 5000 and Logix are trademarks of Rockwell Automation; FANUC and KUKA are trademarks of their owners.') });
+  const MENUS = () => (S.robotOn && RUI() && RUI().active ? RUI().menus({
+    file: [{ label: 'Back Up Progress to File...', act: backupProgress }, { label: 'Restore Progress from File...', act: restoreProgress }].concat(desktop ? ['-', { label: 'Exit', act: () => { saveNow(); fetch('api/quit', { method: 'POST' }).catch(() => {}); setTimeout(() => window.close(), 200); } }] : []),
+    mode: MODE_MENU(),
+    help: [ABOUT()],
+  }) : [
     ['File', [
       { label: 'New (reset exercise to starter)', act: resetExercise },
       { label: 'Save', sc: 'Ctrl+S', act: () => { saveNow(); flash('Saved.'); } },
@@ -1973,7 +2010,7 @@
       { label: 'Back Up Progress to File...', act: backupProgress },
       { label: 'Restore Progress from File...', act: restoreProgress, dis: running },
     ].concat(desktop ? ['-', { label: 'Exit', act: () => { saveNow(); fetch('api/quit', { method: 'POST' }).catch(() => {}); setTimeout(() => window.close(), 200); } }] : [])],
-    ['Mode', MODES.map(([k, l, d]) => ({ label: l + ' (' + REG[k].list.length + ')  - ' + d, chk: mode() === k, act: () => setMode(k) })).concat(['-', { label: 'About the Modes...', act: showModesHelp }])],
+    MODE_MENU(),
     ['Edit', [
       { label: 'Undo', sc: 'Ctrl+Z', act: undo, dis: running || !undoStack.length },
       { label: 'Redo', sc: 'Ctrl+Y', act: redo, dis: running || !redoStack.length },
@@ -2043,9 +2080,9 @@
       { label: 'Instruction Help', sc: 'F1', act: () => showHelp() },
       { label: 'Keyboard Shortcuts', act: showKeys },
       '-',
-      { label: 'About LadderLab', act: () => msgBox('About LadderLab', 'LadderLab Logix Trainer\n' + MODES.map(([k, l]) => l + ': ' + REG[k].list.length + ' exercises in ' + REG[k].levels.length + ' levels').join('\n') + '\nA Logix-style editor, a simulated controller, virtual machines and an HMI designer.\n3D machine views use three.js (MIT licence, three.js authors).\nNot affiliated with Rockwell Automation. Studio 5000 and Logix are trademarks of their owners.') },
+      ABOUT(),
     ]],
-  ];
+  ]);
   function renderMenubar() {
     const mb = $('menubar');
     mb.innerHTML = '';
@@ -2106,8 +2143,9 @@
   }
   function resetAll() {
     confirmBox('Reset all progress', 'Erase ALL progress and saved programs for every exercise in every mode? This cannot be undone.', () => {
-      S.progress = {}; S.programs = {}; S.hints = {}; S.solShown = {}; S.curBy = {}; S.cur = '1.1';
+      S.progress = {}; S.programs = {}; S.hints = {}; S.solShown = {}; S.curBy = {}; S.cur = '1.1'; S.robot = {};
       loadExercise(EXR.list[0].id, { fresh: true });
+      if (RUI() && RUI().active) RUI().refresh();
       saveNow();
     });
   }
@@ -2158,12 +2196,14 @@
         try { o = JSON.parse(t); } catch (e) { msgBox('Restore failed', 'That file is not a LadderLab progress backup.'); return; }
         if (!o || typeof o !== 'object' || !o.progress) { msgBox('Restore failed', 'That file is not a LadderLab progress backup.'); return; }
         confirmBox('Restore progress', 'Replace your current progress with the backup (' + Object.keys(o.progress).filter((k) => o.progress[k].passed).length + ' exercises passed)?', () => {
+          leaveRobot();
           ex = null; prog = null;
           S = Object.assign({ progress: {}, programs: {}, cur: '1.1', unlockAll: false, hints: {}, solShown: {} }, o);
           EXR = REG[mode()];
           openLevels.clear();
           loadExercise(startId());
           applySplitForMode();
+          if (S.robotOn) { S.robotOn = false; enterRobot(); } else renderMenubar();
           saveNow();
           flash('Progress restored.');
         });
@@ -2187,12 +2227,13 @@
       h('p', null, h('b', null, '3. Test it'), ': press Go Online (F5). Operate the push buttons, switches and sensors in the I/O Simulator; true instructions turn green. Go Offline to edit again.'),
       h('p', null, h('b', null, '4. Submit'), ' (F8): the grader runs automatic tests. Pass to tick the exercise off. Pass 80% of a level to unlock the next one.'),
       h('p', null, 'Stuck? Hints reveal one step at a time. Show Solution is there too, but the exercise then counts as "assisted".'),
-      h('p', null, h('b', null, 'More modes: '), 'the Mode menu (or the Mode box on the toolbar) switches between Ladder Logic, Virtual Machines (the exercises again on animated machines), Troubleshooting (find faults with module LEDs, forces and trends) and HMI Programming (build operator screens). Each mode keeps its own progress.'),
+      h('p', null, h('b', null, 'More modes: '), 'the Mode menu (or the Mode box on the toolbar) switches between Ladder Logic, Virtual Machines (the exercises again on animated machines), Troubleshooting (find faults with module LEDs, forces and trends), HMI Programming (build operator screens) and Robot Programming (program a 6-axis robot arm in FANUC-style TP or KUKA-style KRL). Each mode keeps its own progress.'),
       desktop ? null : h('p', null, h('b', null, 'Saving: '), 'your progress is saved in this browser on this computer. Use File > Back Up Progress to keep a copy or move it to another computer.')));
   }
 
   // ---------- Status ----------
   function updateStatus() {
+    if (S.robotOn && RUI() && RUI().active) return;
     $('stMode').textContent = running ? 'Rem Run' : 'Rem Prog';
     $('stMode').style.color = running ? '#007000' : '#000';
     $('stEdits').textContent = edits ? 'Edits' : 'No Edits';
@@ -2230,6 +2271,7 @@
   // ---------- Keyboard ----------
   document.addEventListener('keydown', (ev) => {
     if (document.querySelector('.modal-bg')) return;
+    if (S.robotOn) return;
     const tag = ev.target.tagName;
     const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
     const k = ev.key;
@@ -2308,7 +2350,7 @@
   setInterval(() => { if (dirty) saveNow(); }, 15000);
 
   // expose for testing
-  window.LLApp = { get state() { return S; }, loadExercise, submit, goOnline, goOffline, setMode, get prog() { return prog; }, get sim() { return sim; }, get env() { return env; }, get ex() { return ex; }, pick: (i) => { tsPick[ex.id] = i; } };
+  window.LLApp = { get state() { return S; }, get robot() { return RUI(); }, loadExercise, submit, goOnline, goOffline, setMode, get prog() { return prog; }, get sim() { return sim; }, get env() { return env; }, get ex() { return ex; }, pick: (i) => { tsPick[ex.id] = i; } };
   $('modeSel').innerHTML = '';
   MODES.forEach(([k, l]) => $('modeSel').append(h('option', { value: k }, l)));
   $('modeSel').addEventListener('change', () => setMode($('modeSel').value));
@@ -2317,6 +2359,7 @@
     EXR = REG[mode()];
     applySplitForMode();
     loadExercise(startId());
+    if (S.robotOn) { S.robotOn = false; enterRobot(); }
     if (!Object.keys(S.progress).length && !S.seenHelp) { S.seenHelp = true; setTimeout(showHowTo, 300); }
   });
 })();

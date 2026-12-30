@@ -1,10 +1,11 @@
 # LadderLab Logix Trainer (web version)
 
-A Logix-style ladder logic editor and simulator with four trainer modes (switch them with the Mode menu):
+A Logix-style ladder logic editor and simulator with five trainer modes (switch them with the Mode menu):
 - Ladder Logic: 300 graded exercises in 12 levels
 - Virtual Machines: 37 exercises on animated machines (conveyor, tank, cylinders, door, traffic lights, oven, elevator), each with a 3D view you can rotate and zoom
 - Troubleshooting: 28 fault-finding exercises with I/O module LEDs, forces and trends
 - HMI Programming: 20 exercises building PanelView-style operator screens
+- Robot Programming: 32 exercises programming a 6-axis robot arm in a 3D cell, each in a FANUC-style teach pendant language (TP) or a KUKA-style KRL: jogging and teaching, motion, gripper, loops and I/O, palletizing, user and tool frames, machine tending and PLC handshakes
 It is a static website: plain HTML, CSS and JavaScript, with no server code and no build step.
 Progress is saved in the visitor's browser (localStorage). File > Back Up Progress downloads a copy.
 
@@ -21,4 +22,6 @@ Open a terminal in this folder and run `python -m http.server 8000`, then visit 
 It also works on any other static host: GitHub Pages, Netlify (drag the folder onto app.netlify.com/drop) or Cloudflare Pages.
 
 
-The 3D machine view uses three.js (three.min.js, MIT licence, Copyright 2010-2023 three.js authors).
+The robot arm is a generic 6-axis teaching robot: its dimensions, axis zero positions, limits and speeds are not those of any real model. The robot languages are simplified teaching subsets modelled on FANUC TP and KUKA KRL; this is not FANUC or KUKA software and is not affiliated with either company. FANUC and KUKA are trademarks of their owners.
+
+The 3D views use three.js (three.min.js, MIT licence, Copyright 2010-2023 three.js authors).
