@@ -1026,7 +1026,7 @@
       const un = levelUnlocked(L.n);
       const open = openLevels.has(L.n);
       const n = h('div', { class: 'n' + (un ? '' : ' dimmed'), title: L.blurb + (un ? '' : '\nLocked: pass 80% of the previous level (or Exercises > Unlock All Levels).') },
-        h('span', { class: 'tg' }, open ? '\u229f' : '\u229e'), h('span', { class: 'ic' + (un ? '' : ' lock') }, un ? '\u25a4' : '\u25a0'), 'Level ' + L.n + ' - ' + L.name, h('span', { class: 'cnt' }, st.done + '/' + st.total));
+        h('span', { class: 'tg' }, open ? '\u229f' : '\u229e'), h('span', { class: 'ic' + (un ? '' : ' lock') }, un ? '\u25a4' : '\u25a0'), 'Level ' + L.n + ' - ' + L.name, h('span', { class: 'cnt' }, L.free ? '' : st.done + '/' + st.total));
       n.addEventListener('click', () => { if (open) openLevels.delete(L.n); else openLevels.add(L.n); renderExTree(); });
       t.append(n);
       if (!open) return;
@@ -1042,7 +1042,7 @@
       });
     });
     t.scrollTop = sc;
-    $('exCount').textContent = totalPassed() + ' / ' + EXR.list.length;
+    $('exCount').textContent = mode() === 'factory' ? 'Sandbox' : totalPassed() + ' / ' + EXR.list.length;
   }
 
   // ---------- Brief ----------
@@ -1054,7 +1054,8 @@
     const L = EXR.levels.find((l) => l.n === ex.level);
     const box = h('div', { class: 'brief' });
     box.append(h('h2', null, 'Exercise ' + ex.id + ' - ' + ex.title));
-    box.append(h('div', { class: 'meta' }, h('span', null, 'Level ' + L.n + ': ' + L.name), h('span', { class: 'stars', title: 'Difficulty ' + ex.diff + '/10' }, '\u2605'.repeat(Math.ceil(ex.diff / 2)) + '\u2606'.repeat(5 - Math.ceil(ex.diff / 2))),
+    if (ex.sandbox) box.append(h('div', { class: 'meta' }, h('span', null, 'Sandbox floor - no grader')));
+    else box.append(h('div', { class: 'meta' }, h('span', null, 'Level ' + L.n + ': ' + L.name), h('span', { class: 'stars', title: 'Difficulty ' + ex.diff + '/10' }, '\u2605'.repeat(Math.ceil(ex.diff / 2)) + '\u2606'.repeat(5 - Math.ceil(ex.diff / 2))),
       p.passed ? h('span', { class: 'badge ' + (p.assisted ? 'ast' : 'ok') }, p.assisted ? 'Passed (assisted)' : 'Passed') : h('span', { class: 'badge' }, p.attempts ? 'Attempted ' + p.attempts + 'x' : 'Not attempted')));
     box.append(h('fieldset', { class: 'gb' }, h('legend', null, 'Scenario'), h('p', null, ex.brief)));
     if (ex.concept) box.append(h('div', { class: 'concept' }, h('b', null, 'Concept: '), ex.concept));
@@ -1090,8 +1091,7 @@
     box.append(hb);
     // solution
     const sb = h('fieldset', { class: 'gb' }, h('legend', null, 'Solution'));
-    if (ex.kind === 'diagnose') { /* the diagnosis form above replaces the solution */ }
-    else if (ex.sandbox) sb.append(h('div', { style: 'color:#555' }, 'Sandbox - there is no grader and no model solution. Go Online (F5) and test your factory in the Machine View.'));
+    if (ex.kind === 'diagnose' || ex.sandbox) { /* no solution box */ }
     else if (S.solShown[ex.id]) {
       if (ex.solScene) sb.append(h('div', { style: 'margin-bottom:4px;color:#333' }, h('b', null, 'Scene: '), sceneDiff(ex.scene, ex.solScene)));
       for (const n of Object.keys(ex.solution)) {
@@ -1126,7 +1126,7 @@
       sbt.addEventListener('click', () => confirmBox('Show solution', 'Have a real go first - the hints help a lot. Show the model solution anyway?', () => { S.solShown[ex.id] = true; renderBrief(); saveSoon(); }));
       sb.append(sbt, h('span', { style: 'color:#666;margin-left:6px' }, 'Any working program passes.'));
     }
-    if (ex.kind !== 'diagnose') box.append(sb);
+    if (ex.kind !== 'diagnose' && !ex.sandbox) box.append(sb);
     const idx = EXR.list.indexOf(ex);
     const back = h('button', { type: 'button', class: 'b', disabled: idx <= 0 ? true : null }, '\u25c4 Back');
     back.addEventListener('click', () => gotoIdx(idx - 1));
@@ -1134,7 +1134,7 @@
     next.addEventListener('click', () => gotoIdx(idx + 1));
     const sub = h('button', { type: 'button', class: 'b pri' }, ex.kind === 'diagnose' ? 'Submit Diagnosis' : 'Submit to Grader');
     sub.addEventListener('click', submit);
-    box.append(h('div', { class: 'navrow' }, back, sub, next));
+    box.append(h('div', { class: 'navrow' }, back, ex.sandbox ? null : sub, next));
     b.append(box);
   }
   function gotoIdx(i) {
@@ -1159,7 +1159,8 @@
       t.addEventListener('click', () => { bTabL = k; renderBottom(); });
       tl.append(t);
     });
-    [['grader', 'Grader Results'], ['search', 'Search Results']].forEach(([k, l]) => {
+    if (ex.sandbox && bTabR === 'grader') bTabR = 'search';
+    (ex.sandbox ? [['search', 'Search Results']] : [['grader', 'Grader Results'], ['search', 'Search Results']]).forEach(([k, l]) => {
       const t = h('span', { class: 'tab' + (bTabR === k ? ' on' : '') }, l);
       t.addEventListener('click', () => { bTabR = k; renderBottom(); });
       tr.append(t);
@@ -1506,7 +1507,7 @@
     ladder: ['Ladder Logic', 'The original LadderLab course: 300 exercises in 12 levels. Inputs are operated by hand in the I/O Simulator. Your progress here is kept separately from the other modes.'],
     vm: ['Virtual Machines', 'The Ladder Logic exercises again, but now your program runs a machine: a conveyor, a tank, pneumatic cylinders, a door, traffic lights, an oven and an elevator. The machine operates its own sensors - photo-eyes see boxes, level switches see liquid, limit switches see the door - so your logic has to cope with real timing. Watch it in the Machine View tab (bottom pane) and use the machine buttons to add boxes, cause jams and so on. The grader runs your program against the same machine model. Each brief says which Ladder exercise it is based on.'],
     ts: ['Troubleshooting', 'Working systems with a hidden fault. Decide whether the problem is in the field (sensor, wiring, output device) or in the program. Your tools: the I/O Modules tab (module LEDs show what reaches the terminals), Watch, Trend (signal history) and I/O forces (right-click a module point). Diagnose exercises: choose the cause in the brief and Submit Diagnosis. Fix exercises: find the program bug, correct it and submit to the grader.'],
-    factory: ['Factory Builder', 'Build your own conveyor lines on a factory floor and program them in ladder. The Scene tab (next to the routine tabs) is the builder: place conveyors, box emitters, photo-eyes and other sensors, pushers, stoppers, bins and stack lights, and add buttons and lamps to the operator panel. Every tag you name on a device becomes a controller I/O tag. Go Online to run it - the Machine View shows your factory in 3D. Level 1 holds free sandbox floors (no grader); the other levels are challenges where you add the devices yourself and the grader checks where the boxes end up.'],
+    factory: ['Factory Builder', 'Build your own conveyor lines on a factory floor and program them in ladder. The Scene tab (next to the routine tabs) is the builder: place conveyors, box emitters, photo-eyes and other sensors, pushers, stoppers, bins and stack lights, and add buttons and lamps to the operator panel. Every tag you name on a device becomes a controller I/O tag. Go Online to run it - the Machine View shows your factory in 3D. It is a free sandbox with no grader: start from an empty floor, a small example line or a sorting yard - each floor keeps its own scene and program.'],
     robot: ['Robot Programming', 'Program a 6-axis industrial robot arm in a 3D cell: jog it with the teach pendant, teach points, write motion and gripper programs, use I/O, registers, loops, palletizing, user and tool frames, and talk to a PLC and machines. Every exercise can be done in a FANUC-style teach pendant language (TP) or a KUKA-style KRL (Language box). The arm is a generic robot - its dimensions, axis zero positions and limits are not those of a real model - and the languages are simplified teaching subsets, not the makers\' software.'],
     hmi: ['HMI Programming', 'Build operator screens (PanelView style) for PLC programs. The HMI display tabs (\u25a3 Main) sit next to the routine tabs; while a display is open the toolbar palette shows HMI objects. Offline you design the display: drag objects, double-click for properties. Online the display runs: press your buttons, type into entries and watch the indicators. The grader presses your HMI buttons and checks what your indicators show.'],
   };
@@ -1515,7 +1516,7 @@
     msgBox(t + ' mode', h('div', { style: 'max-width:520px;line-height:1.5' }, h('p', null, txt), h('p', { style: 'color:#555' }, 'Switch modes with the Mode menu or the Mode box on the toolbar. Each mode remembers its own exercise and progress.')));
   }
   function showModesHelp() {
-    msgBox('Trainer Modes', h('div', { style: 'max-width:560px;line-height:1.45' }, MODES.map(([k]) => h('p', null, h('b', null, MODE_INTRO[k][0] + ' (' + cntOf(k) + ' exercises): '), MODE_INTRO[k][1]))));
+    msgBox('Trainer Modes', h('div', { style: 'max-width:560px;line-height:1.45' }, MODES.map(([k]) => h('p', null, h('b', null, MODE_INTRO[k][0] + (k === 'factory' ? ' (sandbox): ' : ' (' + cntOf(k) + ' exercises): ')), MODE_INTRO[k][1]))));
   }
   function robotCtx() {
     return { state: () => S, h, saveSoon, saveNow, msgBox, dialog, confirmBox, flash, setMode, renderMenubar, modes: () => MODES.map(([k, l]) => [k, l]) };
@@ -2079,8 +2080,8 @@
 
   // ---------- Menus ----------
   function closeMenus() { document.querySelectorAll('.menu').forEach((m) => m.remove()); document.querySelectorAll('.menubar .mi.open').forEach((m) => m.classList.remove('open')); }
-  const MODE_MENU = () => ['Mode', MODES.map(([k, l, d]) => ({ label: l + ' (' + cntOf(k) + ')  - ' + d, chk: curMode() === k, act: () => setMode(k) })).concat(['-', { label: 'About the Modes...', act: showModesHelp }])];
-  const ABOUT = () => ({ label: 'About LadderLab', act: () => msgBox('About LadderLab', 'LadderLab Logix Trainer\n' + MODES.map(([k, l]) => l + ': ' + cntOf(k) + ' exercises in ' + lvlsOf(k) + ' levels').join('\n') + '\nA Logix-style editor, a simulated controller, virtual machines, an HMI designer, a factory builder and a robot cell.\n3D views use three.js (MIT licence, three.js authors).\nNot affiliated with Rockwell Automation, FANUC or KUKA. Studio 5000 and Logix are trademarks of Rockwell Automation; FANUC and KUKA are trademarks of their owners.') });
+  const MODE_MENU = () => ['Mode', MODES.map(([k, l, d]) => ({ label: l + (k === 'factory' ? '' : ' (' + cntOf(k) + ')') + '  - ' + d, chk: curMode() === k, act: () => setMode(k) })).concat(['-', { label: 'About the Modes...', act: showModesHelp }])];
+  const ABOUT = () => ({ label: 'About LadderLab', act: () => msgBox('About LadderLab', 'LadderLab Logix Trainer\n' + MODES.map(([k, l]) => l + ': ' + (k === 'factory' ? 'sandbox with ' + cntOf(k) + ' starting floors' : cntOf(k) + ' exercises in ' + lvlsOf(k) + ' levels')).join('\n') + '\nA Logix-style editor, a simulated controller, virtual machines, an HMI designer, a factory builder and a robot cell.\n3D views use three.js (MIT licence, three.js authors).\nNot affiliated with Rockwell Automation, FANUC or KUKA. Studio 5000 and Logix are trademarks of Rockwell Automation; FANUC and KUKA are trademarks of their owners.') });
   const MENUS = () => (S.robotOn && RUI() && RUI().active ? RUI().menus({
     file: [{ label: 'Back Up Progress to File...', act: backupProgress }, { label: 'Restore Progress from File...', act: restoreProgress }].concat(desktop ? ['-', { label: 'Exit', act: () => { saveNow(); fetch('api/quit', { method: 'POST' }).catch(() => {}); setTimeout(() => window.close(), 200); } }] : []),
     mode: MODE_MENU(),
@@ -2340,7 +2341,8 @@
     $('sbMode').textContent = running ? 'Online - Remote Run' : 'Offline - Program';
     const rs = prog.routines[curRoutine] || [];
     $('sbRung').textContent = centerTab === 'tags' ? 'Controller Tags' : centerTab === 'hmi' ? 'HMI display ' + hmiScreen + (running ? ' (runtime)' : ' (design)') : (sel ? 'Rung ' + sel.ri + ' of ' + rs.length : rs.length + ' rung(s)') + ' - ' + curRoutine;
-    $('sbProg').textContent = totalPassed() + ' / ' + EXR.list.length + ' passed';
+    $('btnSubmit').style.display = ex && ex.sandbox ? 'none' : '';
+    $('sbProg').textContent = mode() === 'factory' && !S.robotOn ? 'Sandbox' : totalPassed() + ' / ' + EXR.list.length + ' passed';
     $('capTitle').textContent = 'LadderLab Logix Trainer - ' + (isLad() ? '' : modeName() + ' - ') + 'TRAINER_CTRL [' + (centerTab === 'hmi' ? 'HMI ' + hmiScreen : curRoutine) + ' - Ex ' + ex.id + ' ' + ex.title + ']';
     document.title = 'LadderLab - Ex ' + ex.id + ' ' + ex.title;
     $('capRight').textContent = running ? 'RUN' : 'PROG';

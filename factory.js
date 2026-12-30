@@ -453,6 +453,8 @@
       renderProps();
     };
     function down(ev) {
+      const ae = document.activeElement;
+      if (ae && ae !== document.body && ae.blur) { ae.blur(); if (svg !== svgBox.firstChild) return; } // commit an edited field first
       if (ro()) return;
       const [cx, cy, fx, fy] = cellAt(ev);
       if (cx < 0 || cy < 0 || cx >= sc.w || cy >= sc.h) return;
