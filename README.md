@@ -1,10 +1,11 @@
 # LadderLab Logix Trainer (web version)
 
-A Logix-style ladder logic editor and simulator with five trainer modes (switch them with the Mode menu):
+A Logix-style ladder logic editor and simulator with six trainer modes (switch them with the Mode menu):
 - Ladder Logic: 300 graded exercises in 12 levels
 - Virtual Machines: 37 exercises on animated machines (conveyor, tank, cylinders, door, traffic lights, oven, elevator), each with a 3D view you can rotate and zoom
 - Troubleshooting: 28 fault-finding exercises with I/O module LEDs, forces and trends
 - HMI Programming: 20 exercises building PanelView-style operator screens
+- Factory Builder: build your own conveyor lines on a factory floor (conveyors, box emitters, photo-eyes and colour/metal/height sensors, pushers, stoppers, bins, stack lights, operator panel), name their I/O tags and program them in ladder, with a 3D view; free sandbox floors plus 11 graded build-and-program challenges
 - Robot Programming: 32 exercises programming a 6-axis robot arm in a 3D cell, each in a FANUC-style teach pendant language (TP) or a KUKA-style KRL: jogging and teaching, motion, gripper, loops and I/O, palletizing, user and tool frames, machine tending and PLC handshakes
 It is a static website: plain HTML, CSS and JavaScript, with no server code and no build step.
 Progress is saved in the visitor's browser (localStorage). File > Back Up Progress downloads a copy.

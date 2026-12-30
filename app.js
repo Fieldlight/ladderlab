@@ -2,8 +2,9 @@
 (function () {
   'use strict';
   const LL = window.LL, LLX = window.LLX;
-  const REG = { ladder: LLX, vm: window.LLREG.vm, ts: window.LLREG.ts, hmi: window.LLREG.hmi };
-  const MODES = [['ladder', 'Ladder Logic', 'Ladder Logic exercises'], ['vm', 'Virtual Machines', 'Program real (virtual) machines'], ['ts', 'Troubleshooting', 'Find faults on working systems'], ['hmi', 'HMI Programming', 'Build operator screens'], ['robot', 'Robot Programming', 'Program a 6-axis robot arm (FANUC-style TP / KUKA-style KRL)']];
+  const REG = { ladder: LLX, vm: window.LLREG.vm, ts: window.LLREG.ts, hmi: window.LLREG.hmi, factory: window.LLREG.factory };
+  const FB = window.LLFactory;
+  const MODES = [['ladder', 'Ladder Logic', 'Ladder Logic exercises'], ['vm', 'Virtual Machines', 'Program real (virtual) machines'], ['ts', 'Troubleshooting', 'Find faults on working systems'], ['hmi', 'HMI Programming', 'Build operator screens'], ['factory', 'Factory Builder', 'Build your own conveyor lines and program them'], ['robot', 'Robot Programming', 'Program a 6-axis robot arm (FANUC-style TP / KUKA-style KRL)']];
   const HM = window.LLHMI, ENV = window.LLEnv;
   let EXR = LLX;
   const I = LL.I;
@@ -127,6 +128,7 @@
     for (const n of prog.order) r[n] = LL.routineText(prog.routines[n]);
     S.programs[ex.id] = { routines: r, order: prog.order.slice(), userTags: prog.userTags.slice() };
     if (prog.hmi) S.programs[ex.id].hmi = HM.clone(prog.hmi);
+    if (prog.scene) S.programs[ex.id].scene = FB.clone(prog.scene);
   }
 
   // ---------- Exercises ----------
@@ -139,6 +141,10 @@
   }
   function levelUnlocked(lv) {
     if (S.unlockAll || lv === 1) return true;
+    const LV = EXR.levels.find((l) => l.n === lv);
+    if (LV && LV.free) return true;
+    const PV = EXR.levels.find((l) => l.n === lv - 1);
+    if (PV && PV.free) return levelUnlocked(lv - 1);
     const p = levelStats(lv - 1);
     return levelUnlocked(lv - 1) && p.done >= Math.ceil(p.total * 0.8);
   }
@@ -172,10 +178,15 @@
       } catch (err) { prog = null; }
     }
     if (!prog) prog = starterProgram(ex);
+    if (ex.scene) {
+      prog.scene = FB.clone(saved && saved.scene && !(opts && opts.fresh) ? saved.scene : ex.scene);
+      FB.sync(ex, prog.scene);
+      FB.tool = 'select';
+    }
     if (ex.hmiSolution && !prog.hmi) prog.hmi = HM.clone(ex.hmiStarter || HM.newDoc());
     ensureRungs();
     curRoutine = 'MainRoutine';
-    centerTab = prog.hmi ? 'hmi' : 'routine';
+    centerTab = prog.hmi ? 'hmi' : prog.scene ? 'scene' : 'routine';
     hmiScreen = 'Main'; hmiSel = null;
     forces = {}; forcesOn = true; trendBuf = []; trendSel = {};
     if (!isLad()) {
@@ -475,6 +486,7 @@
     liveNodes = [];
     if (centerTab === 'tags') { wrap.append(renderTagEditor()); return; }
     if (centerTab === 'hmi' && prog.hmi) { wrap.append(renderHmiEditor()); fitHmi(); return; }
+    if (centerTab === 'scene' && prog.scene) { wrap.append(renderScene()); return; }
     hmiRT = null;
     doVerify();
     const eset = errorRungs();
@@ -949,6 +961,12 @@
     const add = h('span', { class: 'tab', title: 'Add a new routine' }, '+ Routine');
     add.addEventListener('click', addRoutineDialog);
     t.append(add);
+    if (prog.scene) {
+      t.append(h('span', { class: 'tab-gap' }));
+      const sct = h('span', { class: 'tab hmitab' + (centerTab === 'scene' ? ' on' : ''), title: 'Build the factory scene: place conveyors, sensors, pushers and bins and name their I/O tags' }, '\u25a6 Scene');
+      sct.addEventListener('click', openScene);
+      t.append(sct);
+    }
     if (prog.hmi) {
       t.append(h('span', { class: 'tab-gap' }));
       prog.hmi.screens.forEach((sc) => {
@@ -962,7 +980,8 @@
       t.append(ad);
     }
   }
-  function openRoutine(n) { const was = centerTab; curRoutine = n; centerTab = 'routine'; sel = null; renderTabs(); renderLadder(); renderOrg(); updateStatus(); if (was === 'hmi') renderPalette(); }
+  function openScene() { centerTab = 'scene'; sel = null; renderTabs(); renderLadder(); renderOrg(); renderPalette(); updateStatus(); }
+  function openRoutine(n) { const was = centerTab; curRoutine = n; centerTab = 'routine'; sel = null; renderTabs(); renderLadder(); renderOrg(); updateStatus(); if (was === 'hmi' || was === 'scene') renderPalette(); }
   function openHmi(n) { hmiScreen = n; centerTab = 'hmi'; hmiSel = null; renderTabs(); renderLadder(); renderOrg(); renderPalette(); updateStatus(); }
 
   function renderOrg() {
@@ -1072,14 +1091,16 @@
     // solution
     const sb = h('fieldset', { class: 'gb' }, h('legend', null, 'Solution'));
     if (ex.kind === 'diagnose') { /* the diagnosis form above replaces the solution */ }
+    else if (ex.sandbox) sb.append(h('div', { style: 'color:#555' }, 'Sandbox - there is no grader and no model solution. Go Online (F5) and test your factory in the Machine View.'));
     else if (S.solShown[ex.id]) {
+      if (ex.solScene) sb.append(h('div', { style: 'margin-bottom:4px;color:#333' }, h('b', null, 'Scene: '), sceneDiff(ex.scene, ex.solScene)));
       for (const n of Object.keys(ex.solution)) {
         if (Object.keys(ex.solution).length > 1) sb.append(h('div', { style: 'margin-top:4px;font-weight:bold' }, n));
         sb.append(h('div', { class: 'soln' }, ex.solution[n] || '(no rungs needed)'));
       }
       if (ex.hmiSolution) sb.append(h('div', { style: 'margin-top:4px;font-weight:bold' }, 'HMI'), h('div', { class: 'soln' }, hmiDescribe(ex.hmiSolution)));
       const lb = h('button', { type: 'button', class: 'b', style: 'margin-top:4px' }, 'Load into editor');
-      lb.addEventListener('click', () => confirmBox('Load solution', 'Replace your program with the model solution' + (manual() ? ' and create any missing tags' : '') + '? (You can Undo.) The exercise will count as "assisted" when you pass it.', () => {
+      lb.addEventListener('click', () => confirmBox('Load solution', 'Replace your program' + (ex.solScene ? ' and scene' : '') + ' with the model solution' + (manual() ? ' and create any missing tags' : '') + '? (You can Undo.) The exercise will count as "assisted" when you pass it.', () => {
         mutate(() => {
           for (const n of Object.keys(ex.solution)) {
             prog.routines[n] = LL.parseRoutine(ex.solution[n]);
@@ -1087,6 +1108,7 @@
           }
           ensureRungs(); sel = null;
           if (ex.hmiSolution) { prog.hmi = HM.clone(ex.hmiSolution); hmiScreen = 'Main'; hmiSel = null; }
+          if (ex.solScene && prog.scene) { replaceScene(ex.solScene); FB.sync(ex, prog.scene); rebuildDefs(); }
           if (manual()) for (const rq of reqDefs) {
             if (prog.userTags.find((t) => t.name === rq.name)) continue;
             const t = { name: rq.name, type: rq.type, desc: rq.desc };
@@ -1095,6 +1117,7 @@
           }
         });
         S.progress[ex.id] = Object.assign({}, S.progress[ex.id], { usedSolution: true });
+        if (ex.solScene && prog.scene) { sceneChanged(); renderLadder(); }
         renderTabs();
       }));
       sb.append(lb);
@@ -1371,6 +1394,7 @@
       msgBox('Download failed', 'The program has ' + errs.length + ' error(s). Fix them before downloading (see the Errors tab; rungs with errors are marked with a red "e").');
       return;
     }
+    if (prog.scene && !running) { const pr = FB.problems(prog.scene); if (pr.length) flash('Scene check: ' + pr[0] + (pr.length > 1 ? ' (+' + (pr.length - 1) + ' more)' : '')); }
     if (!sim || fresh || !running) {
       sim = new LL.Sim(prog.routines, defs);
       for (const d of defs) if (d.io === 'in') sim.set(d.name, inVal(d));
@@ -1422,7 +1446,9 @@
   function submit() {
     if (editingOp) editingOp.blur();
     if (ex.kind === 'diagnose' && tsPick[ex.id] === undefined) { msgBox('Diagnosis', 'Choose your diagnosis in the Exercise Brief first (the "Your Diagnosis" box), then submit it.'); return; }
+    if (ex.sandbox) { msgBox('Sandbox', 'This is a sandbox floor: there is no grader. Go Online (F5) and watch your factory in the Machine View.'); return; }
     const ti = tagIssues();
+    if (prog.scene) FB.problems(prog.scene).forEach((m) => ti.push({ msg: 'Scene: ' + m }));
     let res;
     if (ex.kind === 'diagnose') {
       const ok = tsPick[ex.id] === ex.question.answer;
@@ -1480,6 +1506,7 @@
     ladder: ['Ladder Logic', 'The original LadderLab course: 300 exercises in 12 levels. Inputs are operated by hand in the I/O Simulator. Your progress here is kept separately from the other modes.'],
     vm: ['Virtual Machines', 'The Ladder Logic exercises again, but now your program runs a machine: a conveyor, a tank, pneumatic cylinders, a door, traffic lights, an oven and an elevator. The machine operates its own sensors - photo-eyes see boxes, level switches see liquid, limit switches see the door - so your logic has to cope with real timing. Watch it in the Machine View tab (bottom pane) and use the machine buttons to add boxes, cause jams and so on. The grader runs your program against the same machine model. Each brief says which Ladder exercise it is based on.'],
     ts: ['Troubleshooting', 'Working systems with a hidden fault. Decide whether the problem is in the field (sensor, wiring, output device) or in the program. Your tools: the I/O Modules tab (module LEDs show what reaches the terminals), Watch, Trend (signal history) and I/O forces (right-click a module point). Diagnose exercises: choose the cause in the brief and Submit Diagnosis. Fix exercises: find the program bug, correct it and submit to the grader.'],
+    factory: ['Factory Builder', 'Build your own conveyor lines on a factory floor and program them in ladder. The Scene tab (next to the routine tabs) is the builder: place conveyors, box emitters, photo-eyes and other sensors, pushers, stoppers, bins and stack lights, and add buttons and lamps to the operator panel. Every tag you name on a device becomes a controller I/O tag. Go Online to run it - the Machine View shows your factory in 3D. Level 1 holds free sandbox floors (no grader); the other levels are challenges where you add the devices yourself and the grader checks where the boxes end up.'],
     robot: ['Robot Programming', 'Program a 6-axis industrial robot arm in a 3D cell: jog it with the teach pendant, teach points, write motion and gripper programs, use I/O, registers, loops, palletizing, user and tool frames, and talk to a PLC and machines. Every exercise can be done in a FANUC-style teach pendant language (TP) or a KUKA-style KRL (Language box). The arm is a generic robot - its dimensions, axis zero positions and limits are not those of a real model - and the languages are simplified teaching subsets, not the makers\' software.'],
     hmi: ['HMI Programming', 'Build operator screens (PanelView style) for PLC programs. The HMI display tabs (\u25a3 Main) sit next to the routine tabs; while a display is open the toolbar palette shows HMI objects. Offline you design the display: drag objects, double-click for properties. Online the display runs: press your buttons, type into entries and watch the indicators. The grader presses your HMI buttons and checks what your indicators show.'],
   };
@@ -1544,6 +1571,12 @@
       const ms = Array.from(env.plantTags);
       box.append(h('div', { class: 'concept' }, h('b', null, 'Machine: '), ms.length ? 'see the Machine View tab. The machine operates ' + ms.join(', ') + ' - you cannot click those; use the machine buttons (add box, jam, ...) to test your program.' : 'see the Machine View tab. Your outputs drive the machine; the operator devices are in the Operator Panel.'));
     }
+    if (prog && prog.scene) {
+      const sb = h('a', { href: '#', style: 'margin-left:4px' }, 'Open the Scene tab');
+      sb.addEventListener('click', (e) => { e.preventDefault(); openScene(); });
+      const lockd = ex.scene.objs.filter((o) => o.lock).length;
+      box.append(h('div', { class: 'concept' }, h('b', null, 'Scene: '), prog.scene.objs.length + ' object(s)' + (lockd ? ', ' + lockd + ' locked (part of the exercise)' : '') + '. The I/O tags below come from the scene and change when you add or rename devices.', sb));
+    }
     if (m === 'ts') box.append(h('div', { class: 'concept' }, h('b', null, 'Tools: '), 'I/O Modules tab (LEDs show what reaches the module terminals), Watch, Trend, and forces (right-click a module point). ', ex.kind === 'diagnose' ? h('b', null, 'The program is correct - find the fault in the field.') : h('b', null, 'The wiring is fine - the program has a bug. Fix it, test it, then Submit.')));
     if (ex.kind === 'diagnose') {
       const q = ex.question, p = S.progress[ex.id] || {};
@@ -1566,6 +1599,57 @@
       ex.req.forEach((x) => ul.append(h('li', null, x)));
       box.append(h('fieldset', { class: 'gb' }, h('legend', null, 'HMI Requirements'), ul, h('div', { style: 'color:#555' }, 'Build the display on the HMI tabs above the editor (\u25a3 Main). The grader presses your HMI buttons and reads your indicators.')));
     }
+  }
+
+  // ---------- factory scene ----------
+  function sceneChanged() {
+    FB.sync(ex, prog.scene);
+    rebuildDefs();
+    env = makeEnv();
+    edits = true;
+    renderBottom(); renderBrief(); renderOrg(); updateStatus();
+    saveSoon();
+  }
+  function replaceScene(src) {
+    const v = FB.clone(src);
+    for (const k of Object.keys(prog.scene)) delete prog.scene[k];
+    Object.assign(prog.scene, v);
+  }
+  function sceneDiff(a, b) {
+    const ids = new Set(a.objs.map((o) => o.id));
+    const add = b.objs.filter((o) => !ids.has(o.id));
+    if (!add.length) return 'no changes';
+    const DIRN = ['east', 'south', 'west', 'north'];
+    return 'add ' + add.map((o) => {
+      if (o.t === 'eye') return 'a ' + FB.EYE_KINDS[o.kind || 'any'].toLowerCase() + ' ' + o.tag + ' at (' + o.x + ', ' + o.y + ')';
+      if (o.t === 'push') return 'a pusher ' + o.tag + ' at (' + o.x + ', ' + o.y + ') pushing ' + DIRN[o.dir] + (o.outTag ? ' with limits ' + o.outTag + ' / ' + o.inTag : '');
+      return 'a ' + FB.TYPES[o.t].label.toLowerCase() + ' at (' + o.x + ', ' + o.y + ')';
+    }).join('; ') + '.';
+  }
+  function renderScene() {
+    const el = FB.editor({
+      scene: prog.scene, h, sandbox: !!ex.sandbox,
+      readOnly: () => running,
+      onChange: sceneChanged,
+      flash,
+      resetScene: () => confirmBox(ex.sandbox ? 'Reset scene' : 'Reset scene', ex.sandbox && !ex.scene.objs.length ? 'Remove everything from the floor?' : 'Go back to the starting scene of this exercise? Your changes to the scene are lost (the program is kept).', () => { replaceScene(ex.scene); FB.tool = 'select'; sceneChanged(); renderLadder(); }),
+    });
+    if (running && env && env.plant) FB.live(env.plant.st, env.io); else FB.clearLive();
+    return h('div', { class: 'fb-wrap' }, el);
+  }
+  function renderScenePalette(tabs, body) {
+    tabs.append(h('span', { class: 'tab on' }, 'Scene Objects'));
+    body.innerHTML = '';
+    FB.ORDER.forEach((k) => {
+      const t = FB.TYPES[k];
+      const b = h('button', { type: 'button', class: 'ib struct' + (FB.tool === k ? ' on' : ''), title: t.tip + ' Then click the floor to place it.', disabled: running ? true : null }, t.short);
+      b.addEventListener('click', () => { FB.setTool(k); renderPalette(); });
+      body.append(b);
+    });
+    body.append(h('span', { class: 'tb-sep' }));
+    const rb = h('button', { type: 'button', class: 'ib struct', title: 'Back to the ladder routine' }, '\u2261 MainRoutine');
+    rb.addEventListener('click', () => openRoutine('MainRoutine'));
+    body.append(rb);
   }
 
   // ---------- machine view ----------
@@ -1752,6 +1836,7 @@
   function updateModeLive() {
     if (isLad()) return;
     if (plantView && env && env.plant && plantView.el.isConnected) plantView.update(env.plant.st, env.io);
+    if (centerTab === 'scene' && prog && prog.scene && env && env.plant && running) FB.live(env.plant.st, env.io);
     for (const d of machDevs) {
       if (!d._mw || !d._mw.isConnected) continue;
       const v = env ? (env.raw[d.name] !== undefined ? env.raw[d.name] : (env.plantIn[d.name] || 0)) : 0;
@@ -1965,6 +2050,7 @@
     const tabs = $('palTabs');
     tabs.innerHTML = '';
     if (centerTab === 'hmi' && prog && prog.hmi) { renderHmiPalette(tabs, $('palBody')); return; }
+    if (centerTab === 'scene' && prog && prog.scene) { renderScenePalette(tabs, $('palBody')); return; }
     CATS.forEach((c) => {
       const t = h('span', { class: 'tab' + (c === palCat ? ' on' : '') }, c);
       t.addEventListener('click', () => { palCat = c; renderPalette(); });
@@ -1994,7 +2080,7 @@
   // ---------- Menus ----------
   function closeMenus() { document.querySelectorAll('.menu').forEach((m) => m.remove()); document.querySelectorAll('.menubar .mi.open').forEach((m) => m.classList.remove('open')); }
   const MODE_MENU = () => ['Mode', MODES.map(([k, l, d]) => ({ label: l + ' (' + cntOf(k) + ')  - ' + d, chk: curMode() === k, act: () => setMode(k) })).concat(['-', { label: 'About the Modes...', act: showModesHelp }])];
-  const ABOUT = () => ({ label: 'About LadderLab', act: () => msgBox('About LadderLab', 'LadderLab Logix Trainer\n' + MODES.map(([k, l]) => l + ': ' + cntOf(k) + ' exercises in ' + lvlsOf(k) + ' levels').join('\n') + '\nA Logix-style editor, a simulated controller, virtual machines, an HMI designer and a robot cell.\n3D views use three.js (MIT licence, three.js authors).\nNot affiliated with Rockwell Automation, FANUC or KUKA. Studio 5000 and Logix are trademarks of Rockwell Automation; FANUC and KUKA are trademarks of their owners.') });
+  const ABOUT = () => ({ label: 'About LadderLab', act: () => msgBox('About LadderLab', 'LadderLab Logix Trainer\n' + MODES.map(([k, l]) => l + ': ' + cntOf(k) + ' exercises in ' + lvlsOf(k) + ' levels').join('\n') + '\nA Logix-style editor, a simulated controller, virtual machines, an HMI designer, a factory builder and a robot cell.\n3D views use three.js (MIT licence, three.js authors).\nNot affiliated with Rockwell Automation, FANUC or KUKA. Studio 5000 and Logix are trademarks of Rockwell Automation; FANUC and KUKA are trademarks of their owners.') });
   const MENUS = () => (S.robotOn && RUI() && RUI().active ? RUI().menus({
     file: [{ label: 'Back Up Progress to File...', act: backupProgress }, { label: 'Restore Progress from File...', act: restoreProgress }].concat(desktop ? ['-', { label: 'Exit', act: () => { saveNow(); fetch('api/quit', { method: 'POST' }).catch(() => {}); setTimeout(() => window.close(), 200); } }] : []),
     mode: MODE_MENU(),
@@ -2227,7 +2313,7 @@
       h('p', null, h('b', null, '3. Test it'), ': press Go Online (F5). Operate the push buttons, switches and sensors in the I/O Simulator; true instructions turn green. Go Offline to edit again.'),
       h('p', null, h('b', null, '4. Submit'), ' (F8): the grader runs automatic tests. Pass to tick the exercise off. Pass 80% of a level to unlock the next one.'),
       h('p', null, 'Stuck? Hints reveal one step at a time. Show Solution is there too, but the exercise then counts as "assisted".'),
-      h('p', null, h('b', null, 'More modes: '), 'the Mode menu (or the Mode box on the toolbar) switches between Ladder Logic, Virtual Machines (the exercises again on animated machines), Troubleshooting (find faults with module LEDs, forces and trends), HMI Programming (build operator screens) and Robot Programming (program a 6-axis robot arm in FANUC-style TP or KUKA-style KRL). Each mode keeps its own progress.'),
+      h('p', null, h('b', null, 'More modes: '), 'the Mode menu (or the Mode box on the toolbar) switches between Ladder Logic, Virtual Machines (the exercises again on animated machines), Troubleshooting (find faults with module LEDs, forces and trends), HMI Programming (build operator screens), Factory Builder (build your own conveyor lines and program them) and Robot Programming (program a 6-axis robot arm in FANUC-style TP or KUKA-style KRL). Each mode keeps its own progress.'),
       desktop ? null : h('p', null, h('b', null, 'Saving: '), 'your progress is saved in this browser on this computer. Use File > Back Up Progress to keep a copy or move it to another computer.')));
   }
 
@@ -2280,6 +2366,10 @@
     if (k === 'F1') { ev.preventDefault(); showHelp(sel && sel.type === 'elem' && sel.arr[sel.idx].t === 'i' ? sel.arr[sel.idx].op : null); return; }
     if (ev.ctrlKey && (k === 's' || k === 'S')) { ev.preventDefault(); saveNow(); flash('Saved.'); return; }
     if (typing) return;
+    if (centerTab === 'scene' && prog && prog.scene) {
+      if (FB.key(ev)) return;
+      if (!(ev.ctrlKey && (k === 'ArrowRight' || k === 'ArrowLeft'))) return;
+    }
     if (ev.ctrlKey && (k === 'z' || k === 'Z')) { ev.preventDefault(); undo(); return; }
     if (ev.ctrlKey && (k === 'y' || k === 'Y')) { ev.preventDefault(); redo(); return; }
     if (ev.ctrlKey && (k === 'c' || k === 'C')) { ev.preventDefault(); copySel(false); return; }

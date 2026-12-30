@@ -434,3 +434,29 @@ ul.req { margin: 2px 0 4px; padding-left: 18px; line-height: 1.45; }
 .rb-tests .fail { color: #B00000; }
 .rb-tests .why { color: #555; margin-left: 16px; font-size: 10px; }
 .rb-2d { width: 100%; height: 100%; }
+
+/* ---------- Factory Builder scene editor ---------- */
+.fb-wrap { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.fb-ed { display: flex; flex-direction: column; height: 100%; min-height: 0; background: #ECE9D8; }
+.fb-bar { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; padding: 3px 4px; border-bottom: 1px solid #ACA899; background: #F1EFE2; }
+.fb-bar .b { padding: 1px 6px; font-size: 11px; }
+.fb-bar .b.on { background: #FFE8A6; border-color: #C59C2B; box-shadow: inset 1px 1px 2px rgba(0,0,0,0.2); }
+.fb-bar .tb-sep { width: 1px; height: 18px; background: #ACA899; margin: 0 3px; }
+.fb-ro { color: #8a5a00; margin-left: 6px; font-weight: bold; }
+.fb-body { flex: 1; display: flex; min-height: 0; }
+.fb-svg { flex: 1; overflow: auto; background: #b9bfc5; padding: 10px; min-width: 0; }
+.fb-canvas { display: block; background: #dfe3e6; box-shadow: 0 0 0 1px #888, 2px 2px 6px rgba(0,0,0,0.25); cursor: default; user-select: none; touch-action: none; }
+.fb-canvas.placing { cursor: crosshair; }
+.fb-props { width: 270px; flex: none; overflow: auto; border-left: 1px solid #ACA899; background: #fff; padding: 6px 8px; font-size: 11px; }
+.fb-ph { font-weight: bold; color: #0A246A; border-bottom: 1px solid #D4D0C8; padding-bottom: 2px; margin-bottom: 4px; }
+.fb-tip { color: #555; margin: 3px 0; line-height: 1.35; }
+.fb-f { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 3px 0; }
+.fb-f > span { color: #222; flex: 1; }
+.fb-f input[type=text], .fb-f select { width: 120px; font: 11px Tahoma, sans-serif; }
+.fb-f input[type=number] { width: 60px; font: 11px Tahoma, sans-serif; }
+.fb-prow { display: flex; gap: 2px; align-items: center; margin: 2px 0; }
+.fb-prow input[type=text] { width: 72px; font: 11px Tahoma, sans-serif; }
+.fb-prow select { width: 84px; font: 11px Tahoma, sans-serif; }
+.fb-prow .b { padding: 0 4px; }
+.fb-prob { margin: 2px 0 0 14px; padding: 0; color: #b00000; }
+.ib.struct.on { background: #FFE8A6; }
